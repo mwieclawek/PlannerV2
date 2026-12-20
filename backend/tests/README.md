@@ -19,6 +19,7 @@ backend/tests/
 ├── test_scheduler_unit.py         # Harmonogramowanie: generowanie, batch save, publikacja
 ├── test_solver_unit.py            # Solver CP-SAT: ograniczenia, odpoczynek 11h, kary
 ├── test_solver_edge_cases.py      # Przypadki brzegowe solvera
+├── test_solver_logic_scenarios.py # Miękkie limity godzinowe, przełomy miesięcy i 3-fazowa rotacja ról (15 testów)
 ├── test_pdf_export.py             # Generowanie raportu PDF z obecności
 ├── test_kds.py                    # KDS: silnik pacingu, monotoniczny sync batch, anti-ghosting
 ├── test_kds_api.py                # Integracja endpointu /pos/v2/kds/sync
@@ -28,7 +29,7 @@ backend/tests/
 ├── test_google_calendar_sync.py   # Synchronizacja z Google Calendar
 ├── test_monthly_hours.py          # Zestawienie godzin przepracowanych i zaplanowanych w miesiącu
 ├── test_worker_reliability.py     # Cykl życia WorkerJob, recovery.py, graceful shutdown i telemetria CP-SAT
-└── test_alembic_migrations.py     # Walidacja spójności drzewa migracji Alembic
+└── test_alembic_migrations.py     # Walidacja spójności drzewa migracji Alembic (319 testów łącznie)
 ```
 
 ## Uruchamianie

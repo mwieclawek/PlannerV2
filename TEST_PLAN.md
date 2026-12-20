@@ -71,7 +71,9 @@ backend/tests/
 | Google Calendar | `test_google_calendar_sync.py`, `test_google_calendar_triggers.py` | Synchronizacja OAuth 2.0, automatyczne wyzwalacze przy publikacji i wymianie zmian |
 | Multi-Tenant & Sysadmin | `test_multi_tenant.py`, `test_sysadmin.py`, `test_superadmin_security.py` | Pełna izolacja tenantów, zarządzanie restauracjami, bezpieczeństwo logów |
 | Godziny Miesięczne | `test_monthly_hours.py` | Wyliczanie godzin przepracowanych (`Attendance`) i zaplanowanych (`Schedule`) w wybranym miesiącu dla zespołu i pracownika |
-| Niezawodność Workerów & Pure Engines | `test_worker_reliability.py` | Kontrakty DTO (`SolverInputDTO`/`SolverResultDTO`), cykl życia `WorkerJob`, `recover_stale_jobs`, graceful shutdown, klasyfikacja wąskich gardeł |
+| Niezawodność Workerów & Pure Engines | `test_worker_reliability.py` | Kontrakty DTO (`SolverInputDTO`/`SolverResultDTO`), cykl życia `WorkerJob`, `recover_stale_jobs`, graceful shutdown, klasyfikacja wąskich gardeł, samoleczenie `pandas`, testy kontraktów `requirements/` |
+| Scenariusze Solvera & Rotacja Ról | `test_solver_logic_scenarios.py` | 15 przypadków: miękkie progresywne limity godzinowe, przełomy miesięcy, idempotentność MTD, 3-fazowa rotacja ról (Chi-kwadrat 1D epigraph, pamięć MTD, FT vs PT, cross-shift, granice tygodni, JSON round-trip) |
+| Inspektor Bazy Danych (Superadmin) | `test_sysadmin.py` | Metadane tabel, `resolve_fks`, maskowanie `[REDACTED]`, filtry/sortowanie/walidacja białych list, blokada 403 |
 
 ### Frontend (flutter test)
 

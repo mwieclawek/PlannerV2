@@ -77,7 +77,7 @@
 
 ### Superadmin Dashboard (`/#/superadmin`)
 - Dostępne dla użytkowników o globalnej roli `SUPERADMIN`.
-- Układ z dwiema głównymi zakładkami w AppBarze (`TabBar`):
+- Układ z trzema głównymi zakładkami w AppBarze (`TabBar`):
   1. **Restauracje**:
      - Lista wszystkich restauracji (Tenantów) prezentowana w formie kart:
        - Przełącznik aktywności lokalu
@@ -93,6 +93,9 @@
      - Karty logów z datą, poziomem, modułem, kontekstem lokalu oraz treścią
      - Obsługa rozwijania i zwijania wieloliniowych tracebacków błędów (stack trace) oraz kopiowania treści do schowka
      - Akcje w nagłówku: odświeżanie logów oraz czyszczenie pliku logów z dialogiem potwierdzenia
+  3. **Baza Danych** (`Icons.storage_rounded`):
+     - Wybór tabeli z licznikiem rekordów, przełącznik `FilterChip` **„Czytelne nazwy (ID -> Login/Nazwa)”**, filtr restauracji oraz pole wyszukiwania
+     - Dwukierunkowo przewijalna tabela `DataTable` z sortowaniem po kolumnach, wyróżnieniem `[REDACTED]`/`NULL`/rozwiązanych FK, modalem podglądu i kopiowania wartości komórki (JSON) oraz dolną paginacją
 
 ---
 
@@ -119,7 +122,7 @@ Pasek nawigacyjny z zakładkami:
 - Siatka dni i zmian z chipami pracowników
 - Wymagania kadrowe per dzień / zmiana / rola
 - Tryb szkicu (Draft): generowanie bez natychmiastowego zapisu
-- Ostrzeżenia o 11-godzinnym odpoczynku dobowym oraz brakach kadrowych
+- Ostrzeżenia o 11-godzinnym odpoczynku dobowym, brakach kadrowych oraz nadgodzinach (`Nadgodziny: {userName} (+Xh)` z `Tooltip` dla `OVER_TARGET_WARNING`)
 - Przyciski akcji: Generuj, Zapisz, Opublikuj, **Historia zmian tygodnia**
 - **Historia zmiany (per slot)**: Ikona `Icons.history_rounded` w prawym górnym rogu każdej komórki zmiany otwierająca modal **„Historia zmiany ({Data} – {Nazwa zmiany})”** z kolorystycznymi badge'ami operacji (`PRZYPISANIE` – zielony, `USUNIĘCIE` – czerwony, `WYMIANA` – fioletowy, `ODDANIE` – indygo, `PUBLIKACJA` – morski)
 - **Panele analityczne**: Rozwijany panel „Analityka i Predykcja WFM”, pasek „Symulator Kosztu Tygodnia (Live Labor Cost)” oraz sekcja wyjaśniająca „Jak to działa?” (`SolverExplanation`)

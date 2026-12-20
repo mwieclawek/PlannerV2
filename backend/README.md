@@ -39,9 +39,10 @@ backend/
 │   └── workers/
 │       ├── solver_worker.py    # Bezstanowy mikroserwis CP-SAT (Pure-Compute JSON)
 │       ├── wfm_analytics_worker.py # Worker analityczny i predykcyjny WFM
-│       └── recovery.py         # Automatyczne odzyskiwanie zawieszonych zadań (WorkerJob)
+│       ├── recovery.py         # Automatyczne odzyskiwanie zawieszonych zadań (WorkerJob)
+│       └── smoke_check.py      # Diagnostyka kontenerowa i E2E RabbitMQ RPC
 ├── alembic/                    # Migracje bazy danych
-├── tests/                      # Zestaw testów automatycznych (287 testów pytest)
+├── tests/                      # Zestaw testów automatycznych (319 testów pytest)
 ├── seed_test_data.py           # Generator danych testowych
 ├── reset_db_alembic.py         # Reset bazy + migracje
 ├── requirements/               # Modularne zależności (base.txt, api.txt, worker.txt)

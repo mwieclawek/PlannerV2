@@ -44,6 +44,7 @@ flutter run -d web-server --web-hostname=127.0.0.1 --web-port=5000 --dart-define
 - Tworzenie pierwszych managerów lokali i awaryjny reset haseł.
 - Podgląd i filtrowanie logów systemowych (per lokal, poziom logowania, wyszukiwanie fraz, analiza tracebacków, czyszczenie pliku).
 - Bezpośredni skrót „Logi” na karcie każdej restauracji przełączający filtr na dany lokal.
+- Trzecia zakładka **„Baza Danych”** (DB Inspector): przegląd tabel z licznikiem rekordów, przełącznik czytelnych nazw kluczy obcych (`resolve_fks`), filtr restauracji, wyszukiwarka, dwukierunkowo przewijalna tabela z sortowaniem, dialog podglądu/kopiowania JSON i paginacja.
 
 ### Manager Dashboard (zakładki)
 - **Home (`home_tab.dart`)**: Kalendarz dzienny z podglądem obsady, bezpośrednie prośby o wymianę zmian.

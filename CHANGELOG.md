@@ -4,6 +4,48 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.2.7] - 2026-12-20
+
+### Dodano (Added)
+- **3-fazowa zbalansowana rotacja stanowisk (ról) w silniku CP-SAT** (`backend/app/contracts/wfm.py`, `backend/app/services/scheduler_service.py`, `backend/app/services/solver.py`):
+  - **Znormalizowana kara Chi-kwadrat zakodowana jako dokładna 1D liniowa otoczka wypukła** (`_add_convex_1d_epigraph`, algorytm *monotone chain*, zero zmiennych binarnych, brak `AddMultiplicationEquality`), zapewniająca proporcjonalnie sprawiedliwy rozkład ról między pracownikami pełno- i niepełnoetatowymi.
+  - **3-fazowy przebieg optymalizacji** (w ramach budżetu `max_solve_time_sec`):
+    - *Faza 0 (Warm-Start Anchor)*: szybkie bazowe rozwiązanie bez rotacji ról.
+    - *Faza 1 (Globalny model Chi-kwadrat)*: dodaje ograniczenia epigraph dla ról w miesiącu z `AddHint` z Fazy 0 i bezpiecznikiem `sum(work.values()) >= anchor_slots_filled` (zero regresji pokrycia).
+    - *Faza 2 (Role-Only Polish)*: lekki model wyłącznie na pracujących slotach z Fazy 1, minimalizujący dokładny Chi-kwadrat (`T_exact`) oraz karę `consecutive_same_role_penalty` za powtórzenia tej samej roli dzień po dniu (w tym split-shifty przez `AddMaxEquality` oraz granice tygodni `previous_day_role_ids` / `next_day_role_ids`).
+  - **Pamięć ról MTD i dni granicznych**: `compute_weekly_targets` zlicza liczbę zmian per `(user_id, YYYY-MM, role_id)` w `monthly_role_counts_by_month` (bez dodatkowych zapytań SQL, z idempotentnym wykluczeniem `[start_date, end_date]`), a `build_solver_job_payload` pobiera jednym zapytaniem SQL role z `start_date - 1` i `end_date + 1`.
+  - **Nowe wagi i diagnostyka**: `SolverWeightsDTO.role_balance_weight = 400`, `SolverWeightsDTO.consecutive_same_role_penalty = 35` oraz `assigned_roles_count: Dict[str, int]` w `employee_summaries`.
+  - **7 nowych testów scenariuszowych i integracyjnych** w `backend/tests/test_solver_logic_scenarios.py` (równy rozkład i krótkie serie, pamięć MTD, sprawiedliwość FT vs PT przy popycie 3:1, rotacja cross-shift, granice tygodni, hierarchia priorytetów/wyłączniki, pełny round-trip DB -> JSON -> solver).
+
+### Naprawiono (Fixed)
+- **Dynamiczna data w teście checklist** (`backend/tests/test_wfm_ops_modules.py`): w `test_module_b_checklists_and_clockout_validation` zastąpiono zahardkodowane `date(2026, 10, 17)` dynamicznym `date.today() - timedelta(days=1)`, aby uniknąć błędu przekroczenia 60-dniowego limitu rejestracji obecności w CI.
+
+## [v2.2.6] - 2026-11-19
+
+### Naprawiono (Fixed)
+- **Hotfix generowania grafiku w Flutter Web (`TypeError: null: type 'minified:AP' is not a subtype of type 'int'`)**:
+  - `frontend/lib/models/models.dart`: rozszerzono `StaffingWarning` o pola `category`, `message`, `userName`, `overHours`, `totalMonthHours`, `targetHours` oraz zastosowano null-bezpieczne parsowanie w `StaffingWarning.fromJson`.
+  - `frontend/lib/screens/manager/scheduler_tab.dart`: zabezpieczono parsowanie `result['warnings']` filtrem `.whereType<Map>()`.
+  - `frontend/lib/widgets/schedule_viewer.dart`: dla wpisów `OVER_TARGET_WARNING` wyświetlono etykietę `Nadgodziny: {userName} (+Xh)` z `Tooltip` zawierającym pełną wiadomość.
+  - `backend/app/services/solver.py`: dodano wstecznie kompatybilne pola `required: 1`, `assigned: 1`, `missing: 0` oraz nie-nullowe `shift_name`/`role_name` w ostrzeżeniach `OVER_TARGET_WARNING`.
+
+## [v2.2.5] - 2026-11-18
+
+### Dodano (Added)
+- **Miękkie, progresywne limity godzin miesięcznych i obsługa przełomu miesięcy (#24)** (`backend/app/contracts/wfm.py`, `backend/app/services/scheduler_service.py`, `backend/app/services/solver.py`):
+  - Rozdzielono wyliczanie godzin MTD i celów per miesiąc kalendarzowy (`monthly_hours_by_month`, `monthly_target_by_month`) z bezwzględnym wykluczeniem zakresu `[start_date, end_date]` (idempotentna regeneracja).
+  - Przebudowano hierarchię funkcji celu (`slot_fill_reward = 1_000_000`, progresywne kary nadgodzin `overtime_tier1/2/3_penalty`, `extreme_overtime_penalty` oraz priorytet pracowników poniżej celu `under_target_tier1/2/3_penalty`).
+  - Dodano ostrzeżenia `OVER_TARGET_WARNING` w `decisions`, `domain_logs` i `warnings`.
+  - Utworzono `backend/tests/test_solver_logic_scenarios.py` z 7 scenariuszami logicznymi (8 przypadków parametryzowanych obejmujących przełomy `2026-11/2026-12` oraz `2026-12/2027-01`).
+- **Inspektor Bazy Danych (DB Inspector) dla Superadmina**:
+  - **Backend** (`backend/app/routers/sysadmin.py`, `backend/app/schemas/tenant.py`, `backend/tests/test_sysadmin.py`): dodano `GET /sysadmin/db/tables` oraz `GET /sysadmin/db/tables/{table_name}/rows` (chronione przez `get_current_superadmin`, walidacja białych list `metadata`, maskowanie wrażliwych kolumn jako `"[REDACTED]"`, zbiorcze rozwiązywanie FK bez N+1 przy `resolve_fks=true`, filtrowanie `tenant_id` i `search`, sortowanie i paginacja).
+  - **Frontend** (`frontend/lib/services/sysadmin_service.dart`, `frontend/lib/screens/sysadmin/sysadmin_dashboard.dart`): dodano metody API oraz 3. zakładkę **„Baza Danych”** (`Icons.storage_rounded`) z wyborem tabeli i licznikiem rekordów, przełącznikiem czytelnych nazw FK, filtrem restauracji, wyszukiwarką, dwukierunkowo przewijalną tabelą `DataTable` z sortowaniem, wyróżnieniem `[REDACTED]`/`NULL`, dialogiem podglądu/kopiowania JSON i paginacją.
+- **CI/CD Shift-Left Testing i stabilność workera solvera** (wypchnięte wraz z `v2.2.4` hotfixami):
+  - Utworzono `backend/app/workers/smoke_check.py` (`--mode=worker`, `--mode=backend-e2e`) i dołączono do `Dockerfile.solver`.
+  - Przebudowano `Jenkinsfile` na równoległy etap `DEV Deploy & Prod Readiness (main)` z bramką `Prod Readiness Gate` (audyt sekretów PROD, portów `15672`/`8090`, izolowane obrazy preflight, `alembic heads`, `pg_isready`).
+  - Dodano `_load_cp_model()` z pre-ładowaniem `dateutil`/`pandas`/`ortools` w głównym wątku i bezpiecznym samoleczeniem `sys.modules` (bez usuwania deskryptorów Protobuf `ortools.*`).
+  - Dodano `ortools` do `backend/requirements/api.txt`, przypięto `python-dateutil>=2.8.2,<3.0.0` w `base.txt` oraz rozdzielono porty RabbitMQ Management UI (PROD `15672`, DEV `15673`).
+
 ## [v2.2.4] - 2026-11-14
 
 ### Dodano (Added)

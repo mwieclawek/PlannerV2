@@ -140,7 +140,8 @@ Definiują liczbę pracowników na danej zmianie dla konkretnej roli.
    - Zgłoszone dyspozycje pracowników (dostępny / niedostępny)
    - Przypisane role i uprawnienia do zmian
    - Zdefiniowane zapotrzebowanie kadrowe
-   - Miesięczne cele godzinowe i zmianowe
+   - Miękkie, progresywne limity godzinowe i zmianowe liczone osobno dla każdego miesiąca kalendarzowego (z ostrzeżeniami `Nadgodziny` przy przekroczeniu celu)
+   - **Zbalansowaną rotację stanowisk (ról)** z pamięcią dotychczasowych zmian w miesiącu i unikaniem długich serii na tym samym stanowisku (również na granicy tygodni)
    - Ochronę kodeksowego odpoczynku dobowego (minimum 11 godzin przerwy)
    - Dni obowiązywania zmian
 4. Wygenerowany grafik pojawia się jako **Szkic (Draft)** — nie jest jeszcze widoczny dla pracowników.
@@ -353,6 +354,11 @@ Panel nadrzędny dostępny pod adresem `/#/superadmin` dla kont z uprawnieniem `
    - Dedykowana zakładka **„Logi systemowe”** w górnym pasku nawigacyjnym.
    - **Filtrowanie per lokal**: możliwość wyboru konkretnej restauracji z listy lub wglądu w logi globalne / wszystkie lokale.
    - **Filtrowanie po poziomie**: przełączniki poziomów `Wszystkie`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`, `DEBUG` z kodowaniem kolorystycznym.
+4. **Inspektor Bazy Danych (zakładka „Baza Danych”)**:
+   - Podgląd wszystkich tabel systemowych z liczbą rekordów.
+   - Przełącznik **„Czytelne nazwy (ID -> Login/Nazwa)”** automatycznie zamieniający identyfikatory użytkowników, lokali, ról, zmian i checklist na zrozumiałe etykiety.
+   - Filtrowanie po lokalu (`tenant_id`), wyszukiwanie tekstowe, sortowanie po nagłówkach kolumn, paginacja oraz podgląd i kopiowanie pełnych wartości komórek (np. JSON).
+   - Pola wrażliwe (hasła, piny, tokeny) są automatycznie maskowane jako `[REDACTED]`.
    - **Wyszukiwarka fraz**: natychmiastowe filtrowanie logów po treści, nazwie loggera lub ścieżce HTTP.
    - **Tracebacki błędów**: automatyczne grupowanie i możliwość rozwijania/zwijania pełnego stack trace'a błędu 500 oraz kopiowanie do schowka.
    - **Skrót z listy lokali**: na karcie każdej restauracji w zakładce pierwszej dostępny jest przycisk **„Logi”**, który automatycznie otwiera widok logów z wybranym filtrem dla tego lokalu.

@@ -1,4 +1,4 @@
-# Architektura Systemu — PlannerV2 (v2.2.4)
+# Architektura Systemu — PlannerV2 (v2.2.7)
 
 ## Przegląd
 
@@ -125,7 +125,7 @@ Silniki obliczeniowe WFM zostały całkowicie odizolowane od warstwy bazy danych
 | Komponent | Lokalizacja | Rola w architekturze |
 |-----------|-------------|----------------------|
 | **Kontrakty WFM DTO** | `backend/app/contracts/wfm.py` | Ścisłe modele Pydantic v2 definiujące wejście i wyjście obliczeń: `SolverInputDTO`, `SolverResultDTO`, `DecisionExplanationDTO`, `SolverWeightsDTO`, `WfmPredictionInputDTO`, `WfmPredictionOutputDTO`. |
-| **Silnik CP-SAT** | `backend/app/services/solver.py` | Przyjmuje wyłącznie `SolverInputDTO` i zwraca `SolverResultDTO`. Wylicza optymalny grafik, telemetrię CP-SAT (`telemetry`), klasyfikację wąskich gardeł (`bottlenecks` przez `_classify_bottleneck_reason`) oraz szczegółowe wyjaśnienia decyzji dla każdego slotu (`decision_explanations`). |
+| **Silnik CP-SAT** | `backend/app/services/solver.py` | Przyjmuje wyłącznie `SolverInputDTO` i zwraca `SolverResultDTO`. Wylicza optymalny grafik z miękkimi progresywnymi limitami miesięcznymi na przełomie miesięcy, **3-fazową zbalansowaną rotacją ról** (Faza 0 Anchor → Faza 1 Chi-kwadrat 1D epigraph → Faza 2 Role-Only Polish z `consecutive_same_role_penalty`), ostrzeżeniami `OVER_TARGET_WARNING`, pre-ładowaniem `_load_cp_model()`, telemetrią CP-SAT (`telemetry`) i wyjaśnieniami decyzji (`decisions`). |
 | **Silnik Predykcji WFM** | `backend/app/services/wfm_prediction_service.py` | Przyjmuje `WfmPredictionInputDTO` i zwraca `WfmPredictionOutputDTO`. Oblicza prognozy ruchu gości, przychodów oraz wagi popytu bez otwierania połączeń do bazy danych. |
 | **Warstwa Orkiestracji** | `backend/app/workers/solver_worker.py`, `wfm_analytics_worker.py`, `scheduler_service.py` | Odpowiada za pobranie encji z PostgreSQL, zbudowanie obiektów DTO, wywołanie czystego silnika obliczeniowego oraz zapis wyników, logów `ShiftAuditLog` i statusu `WorkerJob` w bazie danych. |
 
@@ -144,8 +144,8 @@ Monolityczne pliki modeli i schematów zostały rozdzielone na pakiety domenowe 
 
 ### 3.2 Modularne Zależności Python (`backend/requirements/`)
 Zależności podzielono na 3 wyspecjalizowane pliki, co odchudza obrazy kontenerów Docker:
-- `backend/requirements/base.txt` — rdzeń: SQLModel, SQLAlchemy, Pydantic, Alembic, `psycopg2-binary`, `aio-pika`, narzędzia kryptograficzne i logowanie.
-- `backend/requirements/api.txt` — `-r base.txt` + FastAPI, Uvicorn, `httpx`, integracje Google Calendar OAuth, Firebase Admin SDK (Push), ReportLab (eksport PDF) -> instalowane w `backend/Dockerfile`.
+- `backend/requirements/base.txt` — rdzeń: SQLModel, SQLAlchemy, Pydantic, Alembic, `psycopg2-binary`, `aio-pika`, `python-dateutil>=2.8.2,<3.0.0`, narzędzia kryptograficzne i logowanie.
+- `backend/requirements/api.txt` — `-r base.txt` + FastAPI, Uvicorn, `httpx`, `ortools` (dla `sync_fallback`), integracje Google Calendar OAuth, Firebase Admin SDK (Push), ReportLab (eksport PDF) -> instalowane w `backend/Dockerfile`.
 - `backend/requirements/worker.txt` — `-r base.txt` + `ortools` oraz biblioteki matematyczne wykorzystywane przez `solver-worker` -> instalowane w lekkim obrazie `backend/Dockerfile.solver`.
 - `backend/requirements.txt` — agregator (`-r requirements/api.txt` oraz `-r requirements/worker.txt`) dla lokalnego środowiska developerskiego i CI.
 
@@ -500,8 +500,10 @@ System zapewnia pełną przejrzystość godzin pracy każdego członka zespołu 
 ### 9.2 Konteneryzacja i Pipeline CI/CD (Blue-Green Deployment)
 Architektura produkcyjna obejmuje 6 współpracujących kontenerów w sieci `plannerv2-network`:
 1. `db` (`postgres:15`) — baza danych z wolumenem trwałym.
-2. `rabbitmq` (`rabbitmq:3-management-alpine`) — broker AMQP (`5672` wewnętrznie, `127.0.0.1:15672` dla tunelu SSH).
+2. `rabbitmq` (`rabbitmq:3-management-alpine`) — broker AMQP (`5672` wewnętrznie, `127.0.0.1:15672` PROD / `127.0.0.1:15673` DEV dla tunelu SSH).
 3. `backend` (`./backend/Dockerfile`, zależności `requirements/api.txt`) — serwer FastAPI z automatycznymi migracjami Alembic na starcie.
 4. `solver-worker` (`./backend/Dockerfile.solver`, zależności `requirements/worker.txt`) — bezstanowy worker CP-SAT z obsługą graceful shutdown i `recovery.py`.
 5. `analytics-worker` (`./backend/Dockerfile`) — worker analityczny i predykcyjny WFM.
 6. `nginx` (`nginx:alpine`) — reverse proxy i serwer statyczny Flutter Web PWA (z nagłówkami `no-cache` dla `firebase-messaging-sw.js`).
+
+W pipeline Jenkins (`Jenkinsfile`) etap dla `main` działa równolegle (`DEV Deploy & Prod Readiness (main)`): obok wdrożenia DEV wykonywana jest bramka `Prod Readiness Gate` (audyt sekretów PROD, portów `15672`/`8090`, budowa i testy `smoke_check.py` w izolowanych obrazach `preflight`, weryfikacja `alembic heads` i `pg_isready`).
