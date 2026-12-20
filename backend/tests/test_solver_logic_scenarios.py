@@ -22,6 +22,7 @@ from app.contracts.wfm import (
     SolverRequirementItem,
     SolverRoleItem,
     SolverShiftItem,
+    SolverWeightsDTO,
 )
 from app.models import (
     Availability,
@@ -35,7 +36,7 @@ from app.models import (
     UserJobRoleLink,
 )
 from app.services.scheduler_service import SchedulerService
-from app.services.solver import SolverService
+from app.services.solver import SolverService, solve_from_payload
 
 
 def test_slight_overtime_preferred_over_empty_shift():
@@ -521,3 +522,480 @@ def test_hard_constraints_never_violated_despite_soft_overtime():
     assert result.schedules[0].date == d1
     assert result.schedules[0].role_id == 10
     assert result.schedules[0].user_id == "emp-1"
+
+
+def test_role_rotation_balanced_distribution_and_low_streaks():
+    """
+    2 employees both with roles [Kasjer, Barista] over 10 consecutive days with 1 Kasjer + 1 Barista
+    per day -> each gets exactly 5x Kasjer and 5x Barista, with minimal consecutive same-role repeats.
+    """
+    start = date(2026, 11, 2)
+    days = [start + timedelta(days=i) for i in range(10)]
+    reqs = []
+    avails = []
+    for d in days:
+        d_iso = d.isoformat()
+        reqs.append(SolverRequirementItem(date=d_iso, shift_def_id=1, role_id=1, min_count=1))
+        reqs.append(SolverRequirementItem(date=d_iso, shift_def_id=1, role_id=2, min_count=1))
+        for uid in ("emp-a", "emp-b"):
+            avails.append(
+                SolverAvailabilityItem(user_id=uid, date=d_iso, shift_def_id=1, status="AVAILABLE")
+            )
+
+    input_dto = SolverInputDTO(
+        start_date=days[0].isoformat(),
+        end_date=days[-1].isoformat(),
+        shifts=[SolverShiftItem(id=1, name="Dzienna", start_time="08:00", end_time="16:00")],
+        roles=[
+            SolverRoleItem(id=1, name="Kasjer"),
+            SolverRoleItem(id=2, name="Barista"),
+        ],
+        employees=[
+            SolverEmployeeItem(
+                id="emp-a",
+                full_name="Anna A",
+                role_ids=[1, 2],
+                target_hours_per_month=160.0,
+                effective_weekly_target_hours=80.0,
+                effective_weekly_target_minutes=4800,
+            ),
+            SolverEmployeeItem(
+                id="emp-b",
+                full_name="Bartek B",
+                role_ids=[1, 2],
+                target_hours_per_month=160.0,
+                effective_weekly_target_hours=80.0,
+                effective_weekly_target_minutes=4800,
+            ),
+        ],
+        requirements=reqs,
+        availabilities=avails,
+    )
+
+    result = SolverService.solve(input_dto)
+    assert result.status == "success"
+    assert result.count == 20
+
+    for uid in ("emp-a", "emp-b"):
+        emp_scheds = sorted([s for s in result.schedules if s.user_id == uid], key=lambda s: s.date)
+        kasjer_cnt = sum(1 for s in emp_scheds if s.role_id == 1)
+        barista_cnt = sum(1 for s in emp_scheds if s.role_id == 2)
+        assert kasjer_cnt == 5
+        assert barista_cnt == 5
+        consecutive_repeats = sum(
+            1 for i in range(len(emp_scheds) - 1) if emp_scheds[i].role_id == emp_scheds[i + 1].role_id
+        )
+        assert consecutive_repeats <= 1
+
+    summaries_by_id = {es["user_id"]: es for es in result.solver_explanation.employee_summaries}
+    assert summaries_by_id["emp-a"]["assigned_roles_count"] == {"Kasjer": 5, "Barista": 5}
+    assert summaries_by_id["emp-b"]["assigned_roles_count"] == {"Kasjer": 5, "Barista": 5}
+
+
+def test_role_rotation_mtd_memory_kateryna_scenario():
+    """
+    Employee A already has 8x Kasjer, 0x Barista, 0x Sala MTD.
+    Employee B already has 0x Kasjer, 4x Barista, 4x Sala MTD.
+    In the next week A should mostly get Barista/Sala and B should mostly get Kasjer.
+    """
+    start = date(2026, 11, 16)
+    days = [start + timedelta(days=i) for i in range(6)]
+    reqs = []
+    avails = []
+    for d in days:
+        d_iso = d.isoformat()
+        reqs.append(SolverRequirementItem(date=d_iso, shift_def_id=1, role_id=1, min_count=1))
+        reqs.append(SolverRequirementItem(date=d_iso, shift_def_id=1, role_id=2, min_count=1))
+        for uid in ("emp-a", "emp-b"):
+            avails.append(
+                SolverAvailabilityItem(user_id=uid, date=d_iso, shift_def_id=1, status="AVAILABLE")
+            )
+
+    input_dto = SolverInputDTO(
+        start_date=days[0].isoformat(),
+        end_date=days[-1].isoformat(),
+        shifts=[SolverShiftItem(id=1, name="Dzienna", start_time="08:00", end_time="16:00")],
+        roles=[
+            SolverRoleItem(id=1, name="Kasjer"),
+            SolverRoleItem(id=2, name="Barista"),
+            SolverRoleItem(id=3, name="Sala"),
+        ],
+        employees=[
+            SolverEmployeeItem(
+                id="emp-a",
+                full_name="Kateryna A",
+                role_ids=[1, 2, 3],
+                target_hours_per_month=160.0,
+                worked_or_scheduled_hours=64.0,
+                effective_weekly_target_hours=48.0,
+                effective_weekly_target_minutes=2880,
+                monthly_hours_by_month={"2026-11": 64.0},
+                monthly_role_counts_by_month={"2026-11": {1: 8, 2: 0, 3: 0}},
+            ),
+            SolverEmployeeItem(
+                id="emp-b",
+                full_name="Beata B",
+                role_ids=[1, 2, 3],
+                target_hours_per_month=160.0,
+                worked_or_scheduled_hours=64.0,
+                effective_weekly_target_hours=48.0,
+                effective_weekly_target_minutes=2880,
+                monthly_hours_by_month={"2026-11": 64.0},
+                monthly_role_counts_by_month={"2026-11": {1: 0, 2: 4, 3: 4}},
+            ),
+        ],
+        requirements=reqs,
+        availabilities=avails,
+    )
+
+    # Also add Sala demand on half the days so A can rotate across Barista and Sala
+    for idx in range(0, len(days), 2):
+        reqs[idx * 2 + 1] = SolverRequirementItem(
+            date=days[idx].isoformat(), shift_def_id=1, role_id=3, min_count=1
+        )
+
+    result = SolverService.solve(input_dto)
+    assert result.status == "success"
+    assert result.count == 12
+
+    a_scheds = [s for s in result.schedules if s.user_id == "emp-a"]
+    b_scheds = [s for s in result.schedules if s.user_id == "emp-b"]
+    a_kasjer = sum(1 for s in a_scheds if s.role_id == 1)
+    a_other = sum(1 for s in a_scheds if s.role_id in (2, 3))
+    b_kasjer = sum(1 for s in b_scheds if s.role_id == 1)
+
+    assert a_other >= 4
+    assert a_kasjer <= 2
+    assert b_kasjer >= 4
+
+
+def test_role_rotation_chi_square_fairness_ft_vs_pt_unequal_demand():
+    """
+    Anti-regression test for normalized Chi-square vs raw sum(c^2):
+    3:1 demand ratio (Kasjer:Barista), FT (160h target) vs PT (40h target), both [Kasjer, Barista].
+    PT must NOT be dumped 100% on Kasjer — PT should receive Barista shifts proportionally.
+    """
+    start = date(2026, 11, 2)
+    days = [start + timedelta(days=i) for i in range(12)]
+    reqs = []
+    avails = []
+    for d in days:
+        d_iso = d.isoformat()
+        reqs.append(SolverRequirementItem(date=d_iso, shift_def_id=1, role_id=1, min_count=3))
+        reqs.append(SolverRequirementItem(date=d_iso, shift_def_id=1, role_id=2, min_count=1))
+        for uid in ("ft-1", "ft-2", "ft-3", "pt-1", "pt-2"):
+            avails.append(
+                SolverAvailabilityItem(user_id=uid, date=d_iso, shift_def_id=1, status="AVAILABLE")
+            )
+
+    input_dto = SolverInputDTO(
+        start_date=days[0].isoformat(),
+        end_date=days[-1].isoformat(),
+        shifts=[SolverShiftItem(id=1, name="Dzienna", start_time="08:00", end_time="16:00")],
+        roles=[
+            SolverRoleItem(id=1, name="Kasjer"),
+            SolverRoleItem(id=2, name="Barista"),
+        ],
+        employees=[
+            SolverEmployeeItem(
+                id="ft-1",
+                full_name="FT 1",
+                role_ids=[1, 2],
+                target_hours_per_month=160.0,
+                effective_weekly_target_hours=80.0,
+                effective_weekly_target_minutes=4800,
+            ),
+            SolverEmployeeItem(
+                id="ft-2",
+                full_name="FT 2",
+                role_ids=[1, 2],
+                target_hours_per_month=160.0,
+                effective_weekly_target_hours=80.0,
+                effective_weekly_target_minutes=4800,
+            ),
+            SolverEmployeeItem(
+                id="ft-3",
+                full_name="FT 3",
+                role_ids=[1, 2],
+                target_hours_per_month=160.0,
+                effective_weekly_target_hours=80.0,
+                effective_weekly_target_minutes=4800,
+            ),
+            SolverEmployeeItem(
+                id="pt-1",
+                full_name="PT 1",
+                role_ids=[1, 2],
+                target_hours_per_month=40.0,
+                effective_weekly_target_hours=40.0,
+                effective_weekly_target_minutes=2400,
+            ),
+            SolverEmployeeItem(
+                id="pt-2",
+                full_name="PT 2",
+                role_ids=[1, 2],
+                target_hours_per_month=40.0,
+                effective_weekly_target_hours=40.0,
+                effective_weekly_target_minutes=2400,
+            ),
+        ],
+        requirements=reqs,
+        availabilities=avails,
+    )
+
+    result = SolverService.solve(input_dto)
+    assert result.status == "success"
+    assert result.count == 48
+    for pt_id in ("pt-1", "pt-2"):
+        pt_scheds = [s for s in result.schedules if s.user_id == pt_id]
+        assert len(pt_scheds) >= 2
+        pt_barista = sum(1 for s in pt_scheds if s.role_id == 2)
+        pt_kasjer = sum(1 for s in pt_scheds if s.role_id == 1)
+        assert pt_barista >= 1
+        assert pt_kasjer >= 1
+
+
+def test_role_rotation_cross_shift_separate_roles():
+    """
+    Morning shift requires ONLY Kasjer; afternoon shift requires ONLY Barista.
+    Phase 1 global Chi-square rotates both employees across morning/Kasjer and afternoon/Barista
+    (which role-only post-processing alone could never do).
+    """
+    start = date(2026, 11, 2)
+    days = [start + timedelta(days=i) for i in range(6)]
+    reqs = []
+    avails = []
+    for d in days:
+        d_iso = d.isoformat()
+        reqs.append(SolverRequirementItem(date=d_iso, shift_def_id=1, role_id=1, min_count=1))
+        reqs.append(SolverRequirementItem(date=d_iso, shift_def_id=2, role_id=2, min_count=1))
+        for uid in ("emp-a", "emp-b"):
+            avails.append(
+                SolverAvailabilityItem(user_id=uid, date=d_iso, shift_def_id=1, status="AVAILABLE")
+            )
+            avails.append(
+                SolverAvailabilityItem(user_id=uid, date=d_iso, shift_def_id=2, status="AVAILABLE")
+            )
+
+    input_dto = SolverInputDTO(
+        start_date=days[0].isoformat(),
+        end_date=days[-1].isoformat(),
+        shifts=[
+            SolverShiftItem(id=1, name="Ranna", start_time="08:00", end_time="15:00"),
+            SolverShiftItem(id=2, name="Popołudniowa", start_time="15:00", end_time="22:00"),
+        ],
+        roles=[
+            SolverRoleItem(id=1, name="Kasjer"),
+            SolverRoleItem(id=2, name="Barista"),
+        ],
+        employees=[
+            SolverEmployeeItem(
+                id="emp-a",
+                full_name="Anna",
+                role_ids=[1, 2],
+                target_hours_per_month=160.0,
+                effective_weekly_target_hours=42.0,
+                effective_weekly_target_minutes=2520,
+            ),
+            SolverEmployeeItem(
+                id="emp-b",
+                full_name="Bartek",
+                role_ids=[1, 2],
+                target_hours_per_month=160.0,
+                effective_weekly_target_hours=42.0,
+                effective_weekly_target_minutes=2520,
+            ),
+        ],
+        requirements=reqs,
+        availabilities=avails,
+    )
+
+    result = SolverService.solve(input_dto)
+    assert result.status == "success"
+    assert result.count == 12
+    for uid in ("emp-a", "emp-b"):
+        emp_scheds = [s for s in result.schedules if s.user_id == uid]
+        assert sum(1 for s in emp_scheds if s.role_id == 1) >= 2
+        assert sum(1 for s in emp_scheds if s.role_id == 2) >= 2
+
+
+def test_role_rotation_week_boundary_prev_and_next_day_roles():
+    """
+    On a 1-day tie, previous_day_role_ids=[1] pushes employee A away from role 1 (gets role 2),
+    and symmetrically next_day_role_ids=[2] pushes employee A away from role 2 (gets role 1).
+    """
+    d_iso = "2026-11-16"
+    for prev_roles, next_roles, expected_a_role in [
+        ([1], [], 2),
+        ([], [2], 1),
+    ]:
+        input_dto = SolverInputDTO(
+            start_date=d_iso,
+            end_date=d_iso,
+            shifts=[SolverShiftItem(id=1, name="Dzienna", start_time="08:00", end_time="16:00")],
+            roles=[
+                SolverRoleItem(id=1, name="Kasjer"),
+                SolverRoleItem(id=2, name="Barista"),
+            ],
+            employees=[
+                SolverEmployeeItem(
+                    id="emp-a",
+                    full_name="Anna",
+                    role_ids=[1, 2],
+                    target_hours_per_month=160.0,
+                    previous_day_role_ids=prev_roles,
+                    next_day_role_ids=next_roles,
+                ),
+                SolverEmployeeItem(
+                    id="emp-b",
+                    full_name="Bartek",
+                    role_ids=[1, 2],
+                    target_hours_per_month=160.0,
+                ),
+            ],
+            requirements=[
+                SolverRequirementItem(date=d_iso, shift_def_id=1, role_id=1, min_count=1),
+                SolverRequirementItem(date=d_iso, shift_def_id=1, role_id=2, min_count=1),
+            ],
+            availabilities=[
+                SolverAvailabilityItem(user_id="emp-a", date=d_iso, shift_def_id=1, status="AVAILABLE"),
+                SolverAvailabilityItem(user_id="emp-b", date=d_iso, shift_def_id=1, status="AVAILABLE"),
+            ],
+        )
+
+        result = SolverService.solve(input_dto)
+        assert result.status == "success"
+        assert result.count == 2
+        a_assign = next(s for s in result.schedules if s.user_id == "emp-a")
+        assert a_assign.role_id == expected_a_role
+
+
+def test_role_rotation_priority_hierarchy_and_disable_flags():
+    """
+    1. Role rotation must never leave slots empty or override PREFERRED over AVAILABLE.
+    2. Setting role_balance_weight=0 and consecutive_same_role_penalty=0 skips extra phases cleanly.
+    """
+    d_iso = "2026-11-16"
+    # Preferred shift must win even if employee already has many shifts in that role MTD
+    input_pref = SolverInputDTO(
+        start_date=d_iso,
+        end_date=d_iso,
+        shifts=[SolverShiftItem(id=1, name="Dzienna", start_time="08:00", end_time="16:00")],
+        roles=[
+            SolverRoleItem(id=1, name="Kasjer"),
+            SolverRoleItem(id=2, name="Barista"),
+        ],
+        employees=[
+            SolverEmployeeItem(
+                id="emp-pref",
+                full_name="Preferowany",
+                role_ids=[1, 2],
+                target_hours_per_month=160.0,
+                monthly_hours_by_month={"2026-11": 80.0},
+                monthly_role_counts_by_month={"2026-11": {1: 10, 2: 0}},
+            ),
+            SolverEmployeeItem(
+                id="emp-avail",
+                full_name="Dostępny",
+                role_ids=[1, 2],
+                target_hours_per_month=160.0,
+                monthly_hours_by_month={"2026-11": 80.0},
+                monthly_role_counts_by_month={"2026-11": {1: 0, 2: 10}},
+            ),
+        ],
+        requirements=[
+            SolverRequirementItem(date=d_iso, shift_def_id=1, role_id=1, min_count=1),
+        ],
+        availabilities=[
+            SolverAvailabilityItem(user_id="emp-pref", date=d_iso, shift_def_id=1, status="PREFERRED"),
+            SolverAvailabilityItem(user_id="emp-avail", date=d_iso, shift_def_id=1, status="AVAILABLE"),
+        ],
+    )
+    res_pref = SolverService.solve(input_pref)
+    assert res_pref.status == "success"
+    assert res_pref.count == 1
+    assert res_pref.schedules[0].user_id == "emp-pref"
+
+    # Disabled rotation flags run cleanly via single-pass fallback
+    input_disabled = input_pref.model_copy(
+        update={"weights": SolverWeightsDTO(role_balance_weight=0, consecutive_same_role_penalty=0)}
+    )
+    res_disabled = SolverService.solve(input_disabled)
+    assert res_disabled.status == "success"
+    assert res_disabled.count == 1
+
+
+def test_role_rotation_db_payload_json_roundtrip_and_idempotency(session: Session, test_tenant):
+    """
+    End-to-end DB -> build_solver_job_payload -> model_dump_json -> solve_from_payload:
+    - Populates monthly_role_counts_by_month, previous_day_role_ids, next_day_role_ids.
+    - Excludes [start_date, end_date] from MTD role counts across regenerations (idempotent).
+    - Exposes assigned_roles_count in employee_summaries.
+    """
+    r_kasjer = JobRole(name="Kasjer", color_hex="#111111", tenant_id=test_tenant.id)
+    r_barista = JobRole(name="Barista", color_hex="#222222", tenant_id=test_tenant.id)
+    shift = ShiftDefinition(
+        name="Dzienna",
+        start_time=time(8, 0),
+        end_time=time(16, 0),
+        tenant_id=test_tenant.id,
+    )
+    emp = User(
+        username=f"rot_{uuid4().hex[:6]}",
+        password_hash=get_password_hash("Test1234!"),
+        full_name="Rotacja Test",
+        role_system=RoleSystem.EMPLOYEE,
+        target_hours_per_month=160,
+        tenant_id=test_tenant.id,
+    )
+    session.add_all([r_kasjer, r_barista, shift, emp])
+    session.flush()
+    session.add_all([
+        UserJobRoleLink(user_id=emp.id, role_id=r_kasjer.id),
+        UserJobRoleLink(user_id=emp.id, role_id=r_barista.id),
+    ])
+    session.flush()
+
+    week_start = date(2026, 11, 16)
+    week_end = date(2026, 11, 22)
+
+    # Prior MTD schedules in November + boundary days (prev=Nov 15, next=Nov 23)
+    session.add_all([
+        Schedule(date=date(2026, 11, 2), shift_def_id=shift.id, user_id=emp.id, role_id=r_kasjer.id, is_published=True),
+        Schedule(date=date(2026, 11, 3), shift_def_id=shift.id, user_id=emp.id, role_id=r_kasjer.id, is_published=True),
+        Schedule(date=date(2026, 11, 15), shift_def_id=shift.id, user_id=emp.id, role_id=r_kasjer.id, is_published=True),
+        Schedule(date=date(2026, 11, 23), shift_def_id=shift.id, user_id=emp.id, role_id=r_barista.id, is_published=True),
+    ])
+    # Existing schedule INSIDE [week_start, week_end] must be excluded from MTD role counts
+    session.add(
+        Schedule(date=date(2026, 11, 17), shift_def_id=shift.id, user_id=emp.id, role_id=r_kasjer.id, is_published=False)
+    )
+    session.add(StaffingRequirement(date=week_start, shift_def_id=shift.id, role_id=r_kasjer.id, min_count=1))
+    session.add(StaffingRequirement(date=week_start, shift_def_id=shift.id, role_id=r_barista.id, min_count=1))
+    session.add(Availability(user_id=emp.id, date=week_start, shift_def_id=shift.id, status=AvailabilityStatus.AVAILABLE))
+    session.commit()
+
+    svc = SchedulerService(session, tenant_id=test_tenant.id)
+    payload_dto = svc.build_solver_job_payload(week_start, week_end, save=False)
+    emp_dto = next(e for e in payload_dto.employees if e.id == str(emp.id))
+
+    assert emp_dto.monthly_role_counts_by_month["2026-11"] == {r_kasjer.id: 3, r_barista.id: 1}
+    assert emp_dto.previous_day_role_ids == [r_kasjer.id]
+    assert emp_dto.next_day_role_ids == [r_barista.id]
+
+    # Full JSON round-trip (as sent through RabbitMQ)
+    raw_json = payload_dto.model_dump_json()
+    raw_result = solve_from_payload(raw_json)
+    assert raw_result["status"] == "success"
+    assert raw_result["count"] == 1
+    assert raw_result["schedules"][0]["role_id"] == r_barista.id
+
+    emp_summary = next(
+        es for es in raw_result["solver_explanation"]["employee_summaries"] if es["user_id"] == str(emp.id)
+    )
+    assert emp_summary["assigned_roles_count"] == {"Barista": 1}
+
+    # Re-building payload after save=True keeps MTD role counts strictly idempotent
+    svc.solve_schedule(week_start, week_end, save=True)
+    payload_after = svc.build_solver_job_payload(week_start, week_end, save=False)
+    emp_dto_after = next(e for e in payload_after.employees if e.id == str(emp.id))
+    assert emp_dto_after.monthly_role_counts_by_month["2026-11"] == {r_kasjer.id: 3, r_barista.id: 1}

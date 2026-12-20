@@ -356,6 +356,7 @@ class SchedulerService:
         # a) worked_by_month_map: suma godzin zaplanowanych osobno per miesiąc kalendarzowy [m_start, m_end]
         # z bezwzględnym wykluczeniem zakresu [start_date, end_date] (idempotentna regeneracja).
         worked_by_month_map: Dict[UUID, Dict[str, float]] = {e.id: {} for e in employees}
+        role_counts_by_month_map: Dict[UUID, Dict[str, Dict[int, int]]] = {e.id: {} for e in employees}
         for yr, mo in unique_months:
             ym_key = f"{yr:04d}-{mo:02d}"
             m_start = date(yr, mo, 1)
@@ -370,15 +371,21 @@ class SchedulerService:
             ).all()
 
             per_user_hours: Dict[UUID, float] = {}
+            per_user_roles: Dict[UUID, Dict[int, int]] = {}
             for sc in month_schedules:
                 dur = shift_durations.get(sc.shift_def_id)
                 if dur is None:
                     sh_obj = self.session.get(ShiftDefinition, sc.shift_def_id)
                     dur = _shift_duration_hours(sh_obj) if sh_obj else 0.0
                 per_user_hours[sc.user_id] = per_user_hours.get(sc.user_id, 0.0) + dur
+                if sc.role_id is not None:
+                    u_roles = per_user_roles.setdefault(sc.user_id, {})
+                    r_int = int(sc.role_id)
+                    u_roles[r_int] = u_roles.get(r_int, 0) + 1
 
             for e in employees:
                 worked_by_month_map[e.id][ym_key] = round(per_user_hours.get(e.id, 0.0), 2)
+                role_counts_by_month_map[e.id][ym_key] = dict(per_user_roles.get(e.id, {}))
 
         # Pobierz dostępności od start_date do końca ostatniego miesiąca w zakresie
         month_avails = self.session.exec(
@@ -535,6 +542,7 @@ class SchedulerService:
                 "scarcity_ratio": round(scarcity_ratio, 4),
                 "monthly_hours_by_month": monthly_hours_by_month,
                 "monthly_target_by_month": monthly_target_by_month,
+                "monthly_role_counts_by_month": role_counts_by_month_map[e.id],
             }
 
         return result
@@ -1015,6 +1023,26 @@ class SchedulerService:
             SolverRoleItem(id=r.id, name=r.name) for r in roles
         ]
 
+        # Boundary day roles (start_date - 1 and end_date + 1) in a single SQL query
+        prev_day = start_date - timedelta(days=1)
+        next_day = end_date + timedelta(days=1)
+        prev_day_roles_map: Dict[UUID, Set[int]] = {}
+        next_day_roles_map: Dict[UUID, Set[int]] = {}
+        if emp_ids:
+            boundary_q = select(Schedule).where(
+                Schedule.date.in_([prev_day, next_day]),
+                Schedule.user_id.in_(emp_ids),
+            )
+            if tid is not None and tenant_shift_ids:
+                boundary_q = boundary_q.where(Schedule.shift_def_id.in_(tenant_shift_ids))
+            for sc in self.session.exec(boundary_q).all():
+                if sc.role_id is None:
+                    continue
+                if sc.date == prev_day:
+                    prev_day_roles_map.setdefault(sc.user_id, set()).add(int(sc.role_id))
+                elif sc.date == next_day:
+                    next_day_roles_map.setdefault(sc.user_id, set()).add(int(sc.role_id))
+
         emp_items: List[SolverEmployeeItem] = []
         for e in employees:
             wt = serialized_wt.get(str(e.id), {})
@@ -1038,6 +1066,11 @@ class SchedulerService:
                 str(mk): float(mv)
                 for mk, mv in (wt.get("monthly_target_by_month") or {}).items()
             }
+            raw_mrc = wt.get("monthly_role_counts_by_month") or {}
+            monthly_role_counts_map = {
+                str(mk): {int(rk): int(rv) for rk, rv in (mv or {}).items()}
+                for mk, mv in raw_mrc.items()
+            }
             emp_items.append(
                 SolverEmployeeItem(
                     id=str(e.id),
@@ -1054,6 +1087,9 @@ class SchedulerService:
                     scarcity_ratio=scarcity,
                     monthly_hours_by_month=monthly_hours_map,
                     monthly_target_by_month=monthly_target_map,
+                    monthly_role_counts_by_month=monthly_role_counts_map,
+                    previous_day_role_ids=sorted(prev_day_roles_map.get(e.id, set())),
+                    next_day_role_ids=sorted(next_day_roles_map.get(e.id, set())),
                 )
             )
 

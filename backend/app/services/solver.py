@@ -1,3 +1,4 @@
+import calendar
 from datetime import date, datetime, time, timedelta
 import json
 import logging
@@ -162,6 +163,100 @@ def _resolve_employee_month_context(
         target_h = float(emp.target_hours_per_month or 0.0)
 
     return mtd_h, target_h
+
+
+def _add_convex_1d_epigraph(
+    model: Any,
+    c_var: Any,
+    lo: int,
+    hi: int,
+    cost_fn: Any,
+    name_prefix: str,
+) -> Any:
+    """
+    Encode a discrete convex 1D function cost_fn(k) for integer c_var in [lo, hi]
+    as an exact linear epigraph using lower convex hull (monotone chain) cuts.
+    Zero binary variables, exact at integer points, tight LP relaxation.
+    """
+    if lo >= hi:
+        return None
+    vals = [int(cost_fn(k)) for k in range(lo, hi + 1)]
+    min_v = min(vals)
+    max_v = max(vals)
+    if min_v == max_v:
+        return None
+
+    points = [(lo + i, vals[i]) for i in range(len(vals))]
+    hull: List[Tuple[int, int]] = []
+    for pt in points:
+        while len(hull) >= 2:
+            x1, y1 = hull[-2]
+            x2, y2 = hull[-1]
+            x3, y3 = pt
+            if (x2 - x1) * (y3 - y2) - (y2 - y1) * (x3 - x2) <= 0:
+                hull.pop()
+            else:
+                break
+        hull.append(pt)
+
+    y_var = model.NewIntVar(min_v, max_v, f"{name_prefix}_y")
+    for idx in range(len(hull) - 1):
+        x1, y1 = hull[idx]
+        x2, y2 = hull[idx + 1]
+        dx = x2 - x1
+        dy = y2 - y1
+        if dx == 1:
+            model.Add(y_var >= y1 + dy * (c_var - x1))
+        else:
+            model.Add(dx * y_var >= dx * y1 + dy * (c_var - x1))
+    return y_var
+
+
+def _resolve_employee_month_role_counts(
+    emp: SolverEmployeeItem,
+    ym: str,
+    wt: Dict[str, Any],
+) -> Dict[int, int]:
+    """Return {role_id: shift_count} MTD outside [start_date, end_date] for month `ym`."""
+    raw_map = emp.monthly_role_counts_by_month.get(ym)
+    if raw_map is None:
+        wt_roles_by_month = wt.get("monthly_role_counts_by_month") or {}
+        raw_map = wt_roles_by_month.get(ym)
+    if not raw_map:
+        return {}
+    return {int(r_k): int(cnt) for r_k, cnt in raw_map.items()}
+
+
+def _estimate_employee_month_total_shifts(
+    emp: SolverEmployeeItem,
+    ym: str,
+    days_by_month: Dict[str, List[date]],
+    total_days_count: int,
+    avg_shift_hours: float,
+    mtd_total_shifts: int,
+    available_days_in_ym: int,
+    eff_weekly_target_hours: float,
+) -> float:
+    """Estimate total monthly shifts T_{e,ym}^est (MTD + expected new shifts in month slice)."""
+    slice_days = days_by_month[ym]
+    if eff_weekly_target_hours > 0:
+        est_new = (
+            eff_weekly_target_hours * (len(slice_days) / float(max(1, total_days_count)))
+        ) / avg_shift_hours
+    elif emp.target_shifts_per_month is not None and emp.target_shifts_per_month > 0:
+        yr, mo = int(ym[:4]), int(ym[5:7])
+        m_end = date(yr, mo, calendar.monthrange(yr, mo)[1])
+        remaining_days_in_month = max(1, (m_end - slice_days[0]).days + 1)
+        est_new = max(
+            0.0,
+            (float(emp.target_shifts_per_month) - float(mtd_total_shifts))
+            * (len(slice_days) / float(remaining_days_in_month)),
+        )
+    else:
+        est_new = 0.6 * float(available_days_in_ym)
+
+    est_new = max(0.0, min(float(available_days_in_ym), est_new))
+    return max(1.0, float(mtd_total_shifts) + est_new)
 
 
 def solve_to_dto(payload_input: Union[SolverInputDTO, Dict[str, Any], str]) -> SolverResultDTO:
@@ -521,22 +616,306 @@ def solve_to_dto(payload_input: Union[SolverInputDTO, Dict[str, Any], str]) -> S
                     model.Add(violation_var >= sum(vars_s1) + sum(vars_s2) - 1)
                     objective_terms.append(violation_var * -weights.clopening_penalty)
 
-    model.Maximize(sum(objective_terms))
-
-    # Solve CP-SAT
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = float(weights.max_solve_time_sec)
-    logger.info(
-        f"[SOLVER WORKER] Rozpoczynanie obliczeń CP-SAT: utworzono {len(work)} zmiennych, "
-        f"{len(objective_terms)} składników celu (limit: {weights.max_solve_time_sec}s) [tenant:{tid}]."
-    )
+    # Solve CP-SAT (3-phase balanced role rotation when multi-role employees exist and weights > 0)
+    has_multi_role_emp = any(len(set(e.role_ids)) > 1 for e in employees)
+    use_role_balance = weights.role_balance_weight > 0 and has_multi_role_emp
+    use_role_polish = (
+        weights.role_balance_weight > 0 or weights.consecutive_same_role_penalty > 0
+    ) and has_multi_role_emp
 
     solver_start_ts = perf_time.perf_counter()
-    status = solver.Solve(model)
+    chosen_solution: Dict[Tuple[str, str, int, int], int] = {}
+    final_solver = cp_model.CpSolver()
+    status = cp_model.UNKNOWN
+
+    if not use_role_balance and not use_role_polish:
+        model.Maximize(sum(objective_terms))
+        final_solver.parameters.max_time_in_seconds = float(weights.max_solve_time_sec)
+        logger.info(
+            f"[SOLVER WORKER] Rozpoczynanie obliczeń CP-SAT: utworzono {len(work)} zmiennych, "
+            f"{len(objective_terms)} składników celu (limit: {weights.max_solve_time_sec}s) [tenant:{tid}]."
+        )
+        status = final_solver.Solve(model)
+        if status == cp_model.OPTIMAL or status == cp_model.FEASIBLE:
+            chosen_solution = {k: int(final_solver.Value(v)) for k, v in work.items()}
+    else:
+        total_budget = max(0.5, float(weights.max_solve_time_sec))
+        avg_shift_hours = (
+            max(1.0, sum(shift_durations.values()) / float(len(shift_durations)))
+            if shift_durations
+            else 8.0
+        )
+        phase2_reserve = min(1.5, total_budget * 0.20) if use_role_polish else 0.0
+        logger.info(
+            f"[SOLVER WORKER] Rozpoczynanie 3-fazowych obliczeń CP-SAT (rotacja ról: "
+            f"W={weights.role_balance_weight}, seq={weights.consecutive_same_role_penalty}): "
+            f"utworzono {len(work)} zmiennych, {len(objective_terms)} bazowych składników celu "
+            f"(budżet: {total_budget:.2f}s) [tenant:{tid}]."
+        )
+
+        if use_role_balance:
+            # Phase 0: Fast warm-start anchor without role rotation terms
+            model.Maximize(sum(objective_terms))
+            solver0 = cp_model.CpSolver()
+            solver0.parameters.max_time_in_seconds = min(2.0, total_budget * 0.25)
+            status0 = solver0.Solve(model)
+            if status0 not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+                status = status0
+                final_solver = solver0
+            else:
+                anchor_solution = {k: int(solver0.Value(v)) for k, v in work.items()}
+                anchor_slots_filled = sum(anchor_solution.values())
+
+                # Phase 1: Add normalized Chi-square epigraph cuts (1D convex lower hull)
+                role_balance_terms = []
+                for e in employees:
+                    e_roles_unique = sorted(set(e.role_ids))
+                    if len(e_roles_unique) <= 1:
+                        continue
+                    wt = payload.weekly_targets.get(str(e.id), {})
+                    eff_w_h = float(wt.get("effective_weekly_target_hours", e.effective_weekly_target_hours))
+                    k_roles = float(len(e_roles_unique))
+
+                    for ym in months_in_range:
+                        slice_days = days_by_month[ym]
+                        available_days_in_ym = sum(
+                            1
+                            for d in slice_days
+                            if (e.id, d.isoformat()) not in leave_days_set
+                            and any(
+                                (e.id, d.isoformat(), s.id, r_id) in work
+                                and avail_map.get((e.id, d.isoformat(), s.id), "UNKNOWN")
+                                in ("AVAILABLE", "PREFERRED")
+                                for s in shifts
+                                for r_id in e_roles_unique
+                            )
+                        )
+                        mtd_counts = _resolve_employee_month_role_counts(e, ym, wt)
+                        mtd_total_shifts = sum(mtd_counts.values())
+                        t_est = _estimate_employee_month_total_shifts(
+                            emp=e,
+                            ym=ym,
+                            days_by_month=days_by_month,
+                            total_days_count=len(days),
+                            avg_shift_hours=avg_shift_hours,
+                            mtd_total_shifts=mtd_total_shifts,
+                            available_days_in_ym=available_days_in_ym,
+                            eff_weekly_target_hours=eff_w_h,
+                        )
+                        ideal_r = t_est / k_roles
+
+                        for r_id in e_roles_unique:
+                            role_vars = [
+                                work[(e.id, d.isoformat(), s.id, r_id)]
+                                for d in slice_days
+                                if (e.id, d.isoformat()) not in leave_days_set
+                                for s in shifts
+                                if (e.id, d.isoformat(), s.id, r_id) in work
+                                and avail_map.get((e.id, d.isoformat(), s.id), "UNKNOWN")
+                                in ("AVAILABLE", "PREFERRED")
+                            ]
+                            if not role_vars:
+                                continue
+                            lo = mtd_counts.get(r_id, 0)
+                            hi = lo + len(role_vars)
+                            c_var = model.NewIntVar(lo, hi, f"role_cnt_{e.id}_{ym}_{r_id}")
+                            model.Add(c_var == lo + sum(role_vars))
+                            y_var = _add_convex_1d_epigraph(
+                                model=model,
+                                c_var=c_var,
+                                lo=lo,
+                                hi=hi,
+                                cost_fn=lambda k, ir=ideal_r, te=t_est, w=weights.role_balance_weight: int(
+                                    round(w * ((k - ir) ** 2) / te)
+                                ),
+                                name_prefix=f"role_chi_{e.id}_{ym}_{r_id}",
+                            )
+                            if y_var is not None:
+                                role_balance_terms.append(y_var * -1)
+
+                model.ClearHints()
+                for wk, wv in work.items():
+                    model.AddHint(wv, anchor_solution[wk])
+                model.Add(sum(work.values()) >= anchor_slots_filled)
+                model.Maximize(sum(objective_terms) + sum(role_balance_terms))
+
+                elapsed = perf_time.perf_counter() - solver_start_ts
+                phase1_limit = max(0.5, total_budget - elapsed - phase2_reserve)
+                solver1 = cp_model.CpSolver()
+                solver1.parameters.max_time_in_seconds = phase1_limit
+                status1 = solver1.Solve(model)
+                if status1 in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+                    chosen_solution = {k: int(solver1.Value(v)) for k, v in work.items()}
+                    final_solver = solver1
+                    status = status1
+                else:
+                    chosen_solution = anchor_solution
+                    final_solver = solver0
+                    status = status0
+        else:
+            # role_balance_weight == 0, only consecutive_same_role_penalty > 0 -> solve base then Phase 2 polish
+            model.Maximize(sum(objective_terms))
+            phase1_limit = max(0.5, total_budget - phase2_reserve)
+            final_solver.parameters.max_time_in_seconds = phase1_limit
+            status = final_solver.Solve(model)
+            if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+                chosen_solution = {k: int(final_solver.Value(v)) for k, v in work.items()}
+
+        # Phase 2: Fast Role-Only Polish (exact Chi-square with T_exact + consecutive same-role penalty)
+        if use_role_polish and status in (cp_model.OPTIMAL, cp_model.FEASIBLE) and any(chosen_solution.values()):
+            working_slots: Dict[Tuple[str, str, int], int] = {}
+            stage1_count: Dict[Tuple[str, str, int], int] = {}
+            slot_demand_roles: Dict[Tuple[str, int], Set[int]] = {}
+            for (e_id, d_iso, s_id, r_id), val in chosen_solution.items():
+                if val == 1:
+                    working_slots[(e_id, d_iso, s_id)] = r_id
+                    stage1_count[(d_iso, s_id, r_id)] = stage1_count.get((d_iso, s_id, r_id), 0) + 1
+                    slot_demand_roles.setdefault((d_iso, s_id), set()).add(r_id)
+
+            polish_model = cp_model.CpModel()
+            emp_roles_map: Dict[str, List[int]] = {e.id: sorted(set(e.role_ids)) for e in employees}
+            p_work: Dict[Tuple[str, str, int, int], Any] = {}
+
+            for (e_id, d_iso, s_id) in working_slots:
+                demand_roles = slot_demand_roles.get((d_iso, s_id), set())
+                for r_id in emp_roles_map.get(e_id, []):
+                    if r_id in demand_roles:
+                        p_work[(e_id, d_iso, s_id, r_id)] = polish_model.NewBoolVar(
+                            f"pw_{e_id}_{d_iso}_{s_id}_{r_id}"
+                        )
+
+            # Hard constraint 1: each working (employee, day, shift) keeps exactly 1 role
+            for (e_id, d_iso, s_id) in working_slots:
+                vars_slot = [
+                    p_work[(e_id, d_iso, s_id, r_id)]
+                    for r_id in emp_roles_map.get(e_id, [])
+                    if (e_id, d_iso, s_id, r_id) in p_work
+                ]
+                if vars_slot:
+                    polish_model.Add(sum(vars_slot) == 1)
+
+            # Hard constraint 2: exact same role coverage on every (day, shift, role)
+            for (d_iso, s_id, r_id), cnt in stage1_count.items():
+                vars_req = [
+                    p_work[(e_id, d_iso, s_id, r_id)]
+                    for (e_id, ws_d, ws_s) in working_slots
+                    if ws_d == d_iso and ws_s == s_id and (e_id, d_iso, s_id, r_id) in p_work
+                ]
+                if vars_req:
+                    polish_model.Add(sum(vars_req) == cnt)
+
+            for pk, pv in p_work.items():
+                polish_model.AddHint(pv, 1 if chosen_solution.get(pk, 0) == 1 else 0)
+
+            polish_obj = []
+
+            # 2a) Exact Chi-square with known T_exact
+            if weights.role_balance_weight > 0:
+                for e in employees:
+                    e_roles_unique = emp_roles_map.get(e.id, [])
+                    if len(e_roles_unique) <= 1:
+                        continue
+                    wt = payload.weekly_targets.get(str(e.id), {})
+                    k_roles = float(len(e_roles_unique))
+                    for ym in months_in_range:
+                        slice_days = days_by_month[ym]
+                        actual_new_shifts_in_ym = sum(
+                            1 for (eu, di, _si) in working_slots if eu == e.id and di[:7] == ym
+                        )
+                        if actual_new_shifts_in_ym == 0:
+                            continue
+                        mtd_counts = _resolve_employee_month_role_counts(e, ym, wt)
+                        mtd_total_shifts = sum(mtd_counts.values())
+                        t_exact = max(1.0, float(mtd_total_shifts + actual_new_shifts_in_ym))
+                        ideal_r = t_exact / k_roles
+                        for r_id in e_roles_unique:
+                            p_role_vars = [
+                                p_work[(e.id, d.isoformat(), s.id, r_id)]
+                                for d in slice_days
+                                for s in shifts
+                                if (e.id, d.isoformat(), s.id, r_id) in p_work
+                            ]
+                            if not p_role_vars:
+                                continue
+                            lo = mtd_counts.get(r_id, 0)
+                            hi = lo + len(p_role_vars)
+                            c_var = polish_model.NewIntVar(lo, hi, f"prc_{e.id}_{ym}_{r_id}")
+                            polish_model.Add(c_var == lo + sum(p_role_vars))
+                            y_var = _add_convex_1d_epigraph(
+                                model=polish_model,
+                                c_var=c_var,
+                                lo=lo,
+                                hi=hi,
+                                cost_fn=lambda k, ir=ideal_r, te=t_exact, w=weights.role_balance_weight: int(
+                                    round(w * ((k - ir) ** 2) / te)
+                                ),
+                                name_prefix=f"pchi_{e.id}_{ym}_{r_id}",
+                            )
+                            if y_var is not None:
+                                polish_obj.append(y_var * -1)
+
+            # 2b) Consecutive same-role penalty (including split shifts & week boundaries)
+            if weights.consecutive_same_role_penalty > 0 and days:
+                seq_pen = weights.consecutive_same_role_penalty
+                for e in employees:
+                    e_roles_unique = emp_roles_map.get(e.id, [])
+                    if len(e_roles_unique) <= 1:
+                        continue
+                    prev_roles_set = set(e.previous_day_role_ids)
+                    next_roles_set = set(e.next_day_role_ids)
+                    for r_id in e_roles_unique:
+                        worked_day_role: Dict[date, Any] = {}
+                        for d in days:
+                            d_iso = d.isoformat()
+                            vs = [
+                                p_work[(e.id, d_iso, s.id, r_id)]
+                                for s in shifts
+                                if (e.id, d_iso, s.id, r_id) in p_work
+                            ]
+                            if len(vs) == 1:
+                                worked_day_role[d] = vs[0]
+                            elif len(vs) > 1:
+                                b = polish_model.NewBoolVar(f"pwdr_{e.id}_{d_iso}_{r_id}")
+                                polish_model.AddMaxEquality(b, vs)
+                                worked_day_role[d] = b
+
+                        for idx in range(len(days) - 1):
+                            d_curr = days[idx]
+                            d_next = days[idx + 1]
+                            if (d_next - d_curr).days != 1:
+                                continue
+                            if d_curr in worked_day_role and d_next in worked_day_role:
+                                same = polish_model.NewBoolVar(
+                                    f"psame_{e.id}_{d_curr.isoformat()}_{r_id}"
+                                )
+                                polish_model.Add(
+                                    same >= worked_day_role[d_curr] + worked_day_role[d_next] - 1
+                                )
+                                polish_obj.append(same * -seq_pen)
+
+                        if r_id in prev_roles_set and days[0] in worked_day_role:
+                            polish_obj.append(worked_day_role[days[0]] * -seq_pen)
+                        if r_id in next_roles_set and days[-1] in worked_day_role:
+                            polish_obj.append(worked_day_role[days[-1]] * -seq_pen)
+
+            if polish_obj:
+                polish_model.Maximize(sum(polish_obj))
+                polish_solver = cp_model.CpSolver()
+                polish_solver.parameters.max_time_in_seconds = min(
+                    1.5, max(0.3, total_budget - (perf_time.perf_counter() - solver_start_ts))
+                )
+                p_status = polish_solver.Solve(polish_model)
+                if p_status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+                    new_chosen: Dict[Tuple[str, str, int, int], int] = {k: 0 for k in work}
+                    for pk, pv in p_work.items():
+                        if polish_solver.Value(pv) == 1:
+                            new_chosen[pk] = 1
+                    chosen_solution = new_chosen
+
     solve_duration = perf_time.perf_counter() - solver_start_ts
-    wall_time_sec = round(float(solver.WallTime()), 4)
-    user_time_sec = round(float(solver.UserTime()), 4)
-    status_name = solver.StatusName(status)
+    wall_time_sec = round(float(final_solver.WallTime()), 4)
+    user_time_sec = round(float(final_solver.UserTime()), 4)
+    status_name = final_solver.StatusName(status)
 
     shift_map = {s.id: s for s in shifts}
     role_map = {r.id: r for r in roles}
@@ -544,8 +923,8 @@ def solve_to_dto(payload_input: Union[SolverInputDTO, Dict[str, Any], str]) -> S
 
     if status == cp_model.OPTIMAL or status == cp_model.FEASIBLE:
         generated_items: List[Dict[str, Any]] = []
-        for (e_id, d_iso, s_id, r_id), w_var in work.items():
-            if solver.Value(w_var) == 1:
+        for (e_id, d_iso, s_id, r_id), val in chosen_solution.items():
+            if val == 1:
                 sh = shift_map.get(s_id)
                 rl = role_map.get(r_id)
                 emp = emp_by_id.get(e_id)
@@ -749,6 +1128,10 @@ def solve_to_dto(payload_input: Union[SolverInputDTO, Dict[str, Any], str]) -> S
         for e in employees:
             e_scheds = sched_by_user.get(e.id, [])
             gen_hours = sum(shift_durations.get(it["shift_def_id"], 0.0) for it in e_scheds)
+            assigned_roles_count: Dict[str, int] = {}
+            for it in e_scheds:
+                rn = it.get("role_name") or str(it["role_id"])
+                assigned_roles_count[rn] = assigned_roles_count.get(rn, 0) + 1
             wt = payload.weekly_targets.get(str(e.id), {})
             prev_h = float(wt.get("worked_or_scheduled_hours", e.worked_or_scheduled_hours))
             tot_h = prev_h + gen_hours
@@ -759,7 +1142,8 @@ def solve_to_dto(payload_input: Union[SolverInputDTO, Dict[str, Any], str]) -> S
             logger.info(
                 f"[SOLVER WORKER STATS] Pracownik '{e.full_name}' (id={e.id}): przydzielono {len(e_scheds)} zmian ({gen_hours:.1f}h). "
                 f"Cel efektywny tygodnia: {eff_w_h:.1f}h (scarcity={scarcity_val:.2f}). "
-                f"Miesiąc łącznie: {tot_h:.1f}h (MTD: {prev_h:.1f}h + nowe: {gen_hours:.1f}h, limit: {target_h_str}, limit zmian: {target_s_str}) [tenant:{tid}]."
+                f"Miesiąc łącznie: {tot_h:.1f}h (MTD: {prev_h:.1f}h + nowe: {gen_hours:.1f}h, limit: {target_h_str}, limit zmian: {target_s_str}). "
+                f"Rozkład ról: {assigned_roles_count} [tenant:{tid}]."
             )
             employee_summary[e.full_name] = {
                 "cel_miesieczny": e.target_hours_per_month,
@@ -767,6 +1151,7 @@ def solve_to_dto(payload_input: Union[SolverInputDTO, Dict[str, Any], str]) -> S
                 "cel_efektywny_tygodnia": round(eff_w_h, 1),
                 "przypisane_godziny_w_tygodniu": round(gen_hours, 1),
                 "scarcity_ratio": round(scarcity_val, 2),
+                "assigned_roles_count": assigned_roles_count,
             }
             employee_summaries.append({
                 "user_id": str(e.id),
@@ -779,6 +1164,7 @@ def solve_to_dto(payload_input: Union[SolverInputDTO, Dict[str, Any], str]) -> S
                 "target_shifts": e.target_shifts_per_month,
                 "effective_weekly_target_hours": round(eff_w_h, 2),
                 "scarcity_ratio": round(scarcity_val, 2),
+                "assigned_roles_count": assigned_roles_count,
             })
 
         # Check 11h rest violations (clopening) in final schedule
@@ -831,8 +1217,8 @@ def solve_to_dto(payload_input: Union[SolverInputDTO, Dict[str, Any], str]) -> S
             )
             for d_exp in deficit_explanations
         ]
-        objective_val = round(float(solver.ObjectiveValue()), 2)
-        best_bound_val = round(float(solver.BestObjectiveBound()), 2)
+        objective_val = round(float(final_solver.ObjectiveValue()), 2)
+        best_bound_val = round(float(final_solver.BestObjectiveBound()), 2)
 
         decisions: List[DecisionExplanationDTO] = []
         assigned_hours_by_user_month: Dict[Tuple[str, str], float] = {}

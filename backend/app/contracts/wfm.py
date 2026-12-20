@@ -26,6 +26,8 @@ class SolverWeightsDTO(BaseModel):
     under_target_tier2_penalty: int = 10  # > 10h - 30h niedoboru miesięcznego (za min)
     under_target_tier3_penalty: int = 20  # > 30h niedoboru miesięcznego (za min)
     split_shift_penalty: int = 50
+    role_balance_weight: int = 400
+    consecutive_same_role_penalty: int = 35
     max_solve_time_sec: float = 10.0
 
 
@@ -55,6 +57,9 @@ class SolverEmployeeItem(BaseModel):
     scarcity_ratio: float = 0.0
     monthly_hours_by_month: Dict[str, float] = Field(default_factory=dict)
     monthly_target_by_month: Dict[str, float] = Field(default_factory=dict)
+    monthly_role_counts_by_month: Dict[str, Dict[int, int]] = Field(default_factory=dict)
+    previous_day_role_ids: List[int] = Field(default_factory=list)
+    next_day_role_ids: List[int] = Field(default_factory=list)
 
 
 class SolverRequirementItem(BaseModel):
