@@ -1,5 +1,5 @@
 import pytest
-from datetime import date, time
+from datetime import date, time, timedelta
 from uuid import uuid4
 from unittest.mock import patch, MagicMock
 from sqlmodel import Session, select
@@ -308,7 +308,7 @@ async def test_module_b_checklists_and_clockout_validation(
     assert len(tpl["items"]) == 2
     mandatory_item_id = next(i["id"] for i in tpl["items"] if i["is_mandatory"])
 
-    target_day = date(2026, 10, 17)
+    target_day = date.today() - timedelta(days=1)
 
     # 2. Employee checks clock-out validation BEFORE completing mandatory item
     val_before = await client.get(
