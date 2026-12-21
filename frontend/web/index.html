@@ -44,9 +44,66 @@
   <meta name="google-signin-client_id"
     content="357153331477-b6512tnr51gi4kslrh9f8tjndhdp74j7.apps.googleusercontent.com">
   <link rel="manifest" href="manifest.json">
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: #FAFDFC;
+      height: 100%;
+    }
+    #pwa-splash {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background-color: #FAFDFC;
+      transition: opacity 0.22s ease-out;
+    }
+    #pwa-splash.fade-out {
+      opacity: 0;
+      pointer-events: none;
+    }
+    #pwa-splash img {
+      width: 72px;
+      height: 72px;
+      border-radius: 16px;
+      margin-bottom: 20px;
+    }
+    .pwa-spinner {
+      width: 28px;
+      height: 28px;
+      border: 3px solid rgba(15, 82, 71, 0.16);
+      border-top-color: #0F5247;
+      border-radius: 50%;
+      animation: pwa-spin 0.8s linear infinite;
+    }
+    @keyframes pwa-spin {
+      to { transform: rotate(360deg); }
+    }
+  </style>
 </head>
 
 <body>
+  <div id="pwa-splash" aria-label="Ładowanie aplikacji Planista">
+    <img src="icons/Icon-192.png" alt="Planista">
+    <div class="pwa-spinner"></div>
+  </div>
+  <script>
+    window.addEventListener('flutter-first-frame', function () {
+      var splash = document.getElementById('pwa-splash');
+      if (splash) {
+        splash.classList.add('fade-out');
+        setTimeout(function () {
+          if (splash && splash.parentNode) {
+            splash.parentNode.removeChild(splash);
+          }
+        }, 250);
+      }
+    });
+  </script>
   <script src="flutter_bootstrap.js?v=2" async></script>
 </body>
 

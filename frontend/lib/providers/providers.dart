@@ -1,7 +1,9 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../services/api_service.dart';
 import '../models/models.dart';
 import '../services/push_service.dart';
+import '../utils/api_error_handler.dart';
 
 import 'config_provider.dart';
 import '../services/sysadmin_service.dart';
@@ -105,14 +107,74 @@ class DateRange {
   int get hashCode => start.hashCode ^ end.hashCode;
 }
 
+class InitialAuthState {
+  final bool hasToken;
+  final User? cachedUser;
+
+  const InitialAuthState({required this.hasToken, this.cachedUser});
+}
+
+/// Optional synchronous initial auth snapshot loaded in `main()` before `runApp`.
+final initialAuthStateProvider = Provider<InitialAuthState?>((ref) => null);
+
 // Auth State Notifier
 class AuthNotifier extends StateNotifier<AsyncValue<User?>> {
   final ApiService _api;
   final PushService _pushService;
 
-  AuthNotifier(this._api, this._pushService)
-    : super(const AsyncValue.loading()) {
-    _checkAuth();
+  AuthNotifier(
+    this._api,
+    this._pushService, {
+    InitialAuthState? initialAuth,
+  }) : super(_computeInitialState(initialAuth)) {
+    if (initialAuth == null) {
+      _checkAuth();
+    } else if (initialAuth.hasToken && initialAuth.cachedUser != null) {
+      _verifySessionInBackground();
+    } else if (initialAuth.hasToken && initialAuth.cachedUser == null) {
+      _checkAuth();
+    }
+  }
+
+  static AsyncValue<User?> _computeInitialState(InitialAuthState? initialAuth) {
+    if (initialAuth == null) return const AsyncValue.loading();
+    if (!initialAuth.hasToken) return const AsyncValue.data(null);
+    if (initialAuth.cachedUser != null) {
+      return AsyncValue.data(initialAuth.cachedUser);
+    }
+    return const AsyncValue.loading();
+  }
+
+  bool _isAuthFailure(Object error) {
+    if (error is DioException) {
+      final code = error.response?.statusCode;
+      return code == 401 || code == 403;
+    }
+    if (error is FriendlyDioException) {
+      final code = error.response?.statusCode;
+      return code == 401 || code == 403;
+    }
+    return false;
+  }
+
+  Future<void> _verifySessionInBackground() async {
+    try {
+      final freshUser = await _api.getCurrentUser();
+      await _api.saveCachedUser(freshUser);
+      if (mounted) {
+        state = AsyncValue.data(freshUser);
+      }
+      _pushService.initialize();
+    } catch (e) {
+      if (_isAuthFailure(e)) {
+        await _pushService.unregisterOnLogout();
+        await _api.logout();
+        if (mounted) {
+          state = const AsyncValue.data(null);
+        }
+      }
+      // On transient network error / offline wake-up in PWA, keep cached session active.
+    }
   }
 
   Future<void> _checkAuth() async {
@@ -122,19 +184,30 @@ class AuthNotifier extends StateNotifier<AsyncValue<User?>> {
       if (isLoggedIn) {
         try {
           final user = await _api.getCurrentUser();
+          await _api.saveCachedUser(user);
           state = AsyncValue.data(user);
           _pushService.initialize();
         } catch (e) {
-          // If token is invalid (401) or other error, treat as logged out
-          await _pushService.unregisterOnLogout();
-          await _api.logout();
-          state = const AsyncValue.data(null);
+          if (_isAuthFailure(e)) {
+            await _pushService.unregisterOnLogout();
+            await _api.logout();
+            state = const AsyncValue.data(null);
+          } else {
+            final cached = await _api.getCachedUser();
+            if (cached != null) {
+              state = AsyncValue.data(cached);
+            } else {
+              await _pushService.unregisterOnLogout();
+              await _api.logout();
+              state = const AsyncValue.data(null);
+            }
+          }
         }
       } else {
+        await _api.clearCachedUser();
         state = const AsyncValue.data(null);
       }
     } catch (e) {
-      // Fallback for unexpected errors
       state = const AsyncValue.data(null);
     }
   }
@@ -154,6 +227,7 @@ class AuthNotifier extends StateNotifier<AsyncValue<User?>> {
         rememberMe: rememberMe,
       );
       final user = await _api.getCurrentUser();
+      await _api.saveCachedUser(user);
       state = AsyncValue.data(user);
       _pushService.initialize();
     } catch (e) {
@@ -165,6 +239,7 @@ class AuthNotifier extends StateNotifier<AsyncValue<User?>> {
   Future<User?> refreshUser() async {
     try {
       final user = await _api.getCurrentUser();
+      await _api.saveCachedUser(user);
       state = AsyncValue.data(user);
       return user;
     } catch (e) {
@@ -189,6 +264,7 @@ class AuthNotifier extends StateNotifier<AsyncValue<User?>> {
         managerPin: managerPin,
       );
       final user = await _api.getCurrentUser();
+      await _api.saveCachedUser(user);
       state = AsyncValue.data(user);
       _pushService.initialize();
     } catch (e) {
@@ -209,11 +285,15 @@ final authProvider = StateNotifierProvider<AuthNotifier, AsyncValue<User?>>((
 ) {
   final api = ref.watch(apiServiceProvider);
   final push = ref.watch(pushServiceProvider);
-  return AuthNotifier(api, push);
+  final initialAuth = ref.watch(initialAuthStateProvider);
+  return AuthNotifier(api, push, initialAuth: initialAuth);
 });
 
 // Track unsaved changes in scheduler (for warning on tab switch/exit)
 final hasUnsavedScheduleChangesProvider = StateProvider<bool>((ref) => false);
+
+// Track unsaved changes in employee availability grid (for warning on tab switch)
+final hasUnsavedAvailabilityChangesProvider = StateProvider<bool>((ref) => false);
 
 // POS Module enabled flag (from backend config)
 final posEnabledProvider = FutureProvider<bool>((ref) async {

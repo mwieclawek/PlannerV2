@@ -6,7 +6,9 @@ import 'package:google_fonts/google_fonts.dart';
 import 'utils/router.dart';
 import 'utils/scaffold_messenger.dart';
 
+import 'services/api_service.dart';
 import 'services/config_service.dart';
+import 'providers/providers.dart';
 
 import 'package:calendar_view/calendar_view.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -51,10 +53,22 @@ void main() async {
     };
   }
 
+  final initialSession = await ApiService.loadInitialSession();
+
   runApp(
     CalendarControllerProvider(
       controller: EventController(),
-      child: const ProviderScope(child: MyApp()),
+      child: ProviderScope(
+        overrides: [
+          initialAuthStateProvider.overrideWithValue(
+            InitialAuthState(
+              hasToken: initialSession.hasToken,
+              cachedUser: initialSession.cachedUser,
+            ),
+          ),
+        ],
+        child: const MyApp(),
+      ),
     ),
   );
 }

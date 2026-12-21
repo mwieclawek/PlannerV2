@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import '../models/models.dart';
 import '../providers/providers.dart';
+import '../utils/app_toast.dart';
 
 class AvailabilityGrid extends ConsumerStatefulWidget {
   final DateTime weekStart;
@@ -16,15 +17,40 @@ class AvailabilityGrid extends ConsumerStatefulWidget {
   });
 
   @override
-  ConsumerState<AvailabilityGrid> createState() => _AvailabilityGridState();
+  ConsumerState<AvailabilityGrid> createState() => AvailabilityGridState();
 }
 
-class _AvailabilityGridState extends ConsumerState<AvailabilityGrid> {
+class AvailabilityGridState extends ConsumerState<AvailabilityGrid> {
   final Map<String, AvailabilityStatus> _localAvailability = {};
   final Set<String> _leaveBlockedDates = {};
-  bool _hasChanges = false;
+
+  // Multi-week draft buffer keyed by Monday ISO date (YYYY-MM-DD)
+  final Map<String, Map<String, AvailabilityStatus>> _draftByWeek = {};
+  final Set<String> _dirtyWeeks = {};
+  final Map<String, DateTime> _dirtyWeekStarts = {};
+  final Map<String, Set<String>> _leaveBlockedByWeek = {};
+  final Map<String, Map<String, AvailabilityStatus>> _savedByWeek = {};
+  final Map<String, bool> _hasExistingByWeek = {};
+
   bool _isEditing = false;
   bool _hasExistingData = false;
+  bool _isSaving = false;
+
+  bool get hasUnsavedChanges => _dirtyWeeks.isNotEmpty;
+  int get dirtyWeeksCount => _dirtyWeeks.length;
+
+  String _weekKeyFor(DateTime weekStart) =>
+      DateFormat('yyyy-MM-dd').format(DateTime(weekStart.year, weekStart.month, weekStart.day));
+
+  String get _currentWeekKey => _weekKeyFor(widget.weekStart);
+
+  void _syncUnsavedProvider() {
+    final dirty = _dirtyWeeks.isNotEmpty;
+    Future.microtask(() {
+      if (!mounted) return;
+      ref.read(hasUnsavedAvailabilityChangesProvider.notifier).state = dirty;
+    });
+  }
 
   @override
   void initState() {
@@ -35,14 +61,20 @@ class _AvailabilityGridState extends ConsumerState<AvailabilityGrid> {
   @override
   void didUpdateWidget(AvailabilityGrid oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.weekStart != widget.weekStart) {
+    if (_weekKeyFor(oldWidget.weekStart) != _currentWeekKey) {
       _loadAvailability();
     }
   }
 
   void _loadAvailability() async {
-    final weekEnd = widget.weekStart.add(const Duration(days: 6));
-    final dateRange = DateRange(widget.weekStart, weekEnd);
+    final weekStart = DateTime(
+      widget.weekStart.year,
+      widget.weekStart.month,
+      widget.weekStart.day,
+    );
+    final weekEnd = weekStart.add(const Duration(days: 6));
+    final weekKey = _weekKeyFor(weekStart);
+    final dateRange = DateRange(weekStart, weekEnd);
 
     try {
       final results = await Future.wait([
@@ -55,47 +87,70 @@ class _AvailabilityGridState extends ConsumerState<AvailabilityGrid> {
 
       if (!mounted) return;
 
-      setState(() {
-        _localAvailability.clear();
-        for (final avail in availabilities) {
-          final key =
-              '${avail.date.toIso8601String().split('T')[0]}_${avail.shiftDefId}';
-          _localAvailability[key] = avail.status;
-        }
+      final savedMap = <String, AvailabilityStatus>{};
+      for (final avail in availabilities) {
+        final key =
+            '${avail.date.toIso8601String().split('T')[0]}_${avail.shiftDefId}';
+        savedMap[key] = avail.status;
+      }
 
-        _leaveBlockedDates.clear();
-        for (final req in leaveRequests) {
-          if (req.status == 'APPROVED' || req.status == 'PENDING') {
-            DateTime curr = DateTime.parse(req.startDate);
-            DateTime end = DateTime.parse(req.endDate);
-            while (curr.isBefore(end) || curr.isAtSameMomentAs(end)) {
-              if (curr.isAfter(
-                    widget.weekStart.subtract(const Duration(days: 1)),
-                  ) &&
-                  curr.isBefore(weekEnd.add(const Duration(days: 1)))) {
-                _leaveBlockedDates.add(curr.toIso8601String().split('T')[0]);
-              }
-              curr = curr.add(const Duration(days: 1));
+      final blockedSet = <String>{};
+      for (final req in leaveRequests) {
+        if (req.status == 'APPROVED' || req.status == 'PENDING') {
+          DateTime curr = DateTime.parse(req.startDate);
+          DateTime end = DateTime.parse(req.endDate);
+          while (curr.isBefore(end) || curr.isAtSameMomentAs(end)) {
+            if (!curr.isBefore(weekStart) && !curr.isAfter(weekEnd)) {
+              blockedSet.add(curr.toIso8601String().split('T')[0]);
             }
+            curr = curr.add(const Duration(days: 1));
           }
         }
+      }
 
-        _hasChanges = false;
-
-        int userAvailCount = 0;
-        for (final avail in availabilities) {
-          if (!_leaveBlockedDates.contains(
-            avail.date.toIso8601String().split('T')[0],
-          )) {
-            userAvailCount++;
-          }
+      int userAvailCount = 0;
+      for (final avail in availabilities) {
+        if (!blockedSet.contains(avail.date.toIso8601String().split('T')[0])) {
+          userAvailCount++;
         }
+      }
 
+      _savedByWeek[weekKey] = savedMap;
+      _leaveBlockedByWeek[weekKey] = blockedSet;
+      _hasExistingByWeek[weekKey] = userAvailCount > 0;
+
+      // Ignore stale async response if user already navigated to another week
+      if (_currentWeekKey != weekKey) return;
+
+      setState(() {
+        _leaveBlockedDates
+          ..clear()
+          ..addAll(blockedSet);
         _hasExistingData = userAvailCount > 0;
-        _isEditing = !_hasExistingData;
+
+        if (_draftByWeek.containsKey(weekKey)) {
+          _localAvailability
+            ..clear()
+            ..addAll(_draftByWeek[weekKey]!);
+          _isEditing = true;
+        } else {
+          _localAvailability
+            ..clear()
+            ..addAll(savedMap);
+          _isEditing = !_hasExistingData;
+        }
       });
-    } catch (e) {
-      // Handle error
+      _syncUnsavedProvider();
+    } catch (_) {
+      if (!mounted || _currentWeekKey != weekKey) return;
+      if (_draftByWeek.containsKey(weekKey)) {
+        setState(() {
+          _localAvailability
+            ..clear()
+            ..addAll(_draftByWeek[weekKey]!);
+          _isEditing = true;
+        });
+      }
     }
   }
 
@@ -108,6 +163,20 @@ class _AvailabilityGridState extends ConsumerState<AvailabilityGrid> {
         AvailabilityStatus.unavailable;
   }
 
+  void _markCurrentWeekDirty() {
+    final weekKey = _currentWeekKey;
+    _draftByWeek[weekKey] = Map<String, AvailabilityStatus>.from(
+      _localAvailability,
+    );
+    _dirtyWeeks.add(weekKey);
+    _dirtyWeekStarts[weekKey] = DateTime(
+      widget.weekStart.year,
+      widget.weekStart.month,
+      widget.weekStart.day,
+    );
+    _syncUnsavedProvider();
+  }
+
   void _toggleStatus(DateTime date, int shiftId) {
     if (!_isEditing) return; // Block toggles when not editing
     final dateStr = date.toIso8601String().split('T')[0];
@@ -116,19 +185,14 @@ class _AvailabilityGridState extends ConsumerState<AvailabilityGrid> {
     final key = _getKey(date, shiftId);
     final currentStatus = _getStatus(date, shiftId);
 
-    AvailabilityStatus newStatus;
-    switch (currentStatus) {
-      case AvailabilityStatus.unavailable:
-        newStatus = AvailabilityStatus.available;
-        break;
-      case AvailabilityStatus.available:
-        newStatus = AvailabilityStatus.unavailable;
-        break;
-    }
+    final newStatus =
+        currentStatus == AvailabilityStatus.unavailable
+            ? AvailabilityStatus.available
+            : AvailabilityStatus.unavailable;
 
     setState(() {
       _localAvailability[key] = newStatus;
-      _hasChanges = true;
+      _markCurrentWeekDirty();
     });
   }
 
@@ -147,51 +211,112 @@ class _AvailabilityGridState extends ConsumerState<AvailabilityGrid> {
           }
         }
       }
-      _hasChanges = true;
+      _markCurrentWeekDirty();
     });
   }
 
-  Future<void> _saveChanges() async {
+  /// Discard all unsaved drafts across all weeks and revert current week view.
+  void discardAllDrafts() {
+    final weekKey = _currentWeekKey;
+    final saved = _savedByWeek[weekKey] ?? const {};
+    final hasExisting = _hasExistingByWeek[weekKey] ?? false;
+
+    setState(() {
+      _draftByWeek.clear();
+      _dirtyWeeks.clear();
+      _dirtyWeekStarts.clear();
+      _localAvailability
+        ..clear()
+        ..addAll(saved);
+      _hasExistingData = hasExisting;
+      _isEditing = !hasExisting;
+    });
+    _syncUnsavedProvider();
+  }
+
+  /// Save all dirty weeks in a single batched API call and invalidate cached providers.
+  Future<bool> saveAllDrafts() async {
+    if (_dirtyWeeks.isEmpty || _isSaving) return false;
+
+    setState(() => _isSaving = true);
     final updates = <AvailabilityUpdate>[];
+    final weeksToSave = _dirtyWeeks.toList()..sort();
 
-    for (int i = 0; i < 7; i++) {
-      final date = widget.weekStart.add(Duration(days: i));
-      final dateStr = date.toIso8601String().split('T')[0];
-      if (_leaveBlockedDates.contains(dateStr)) {
-        continue; // Skip saving leave days
-      }
+    for (final weekKey in weeksToSave) {
+      final weekStart = _dirtyWeekStarts[weekKey];
+      if (weekStart == null) continue;
+      final draftMap = _draftByWeek[weekKey] ?? const {};
+      final blockedDates = _leaveBlockedByWeek[weekKey] ?? const {};
 
-      for (final shift in widget.shifts) {
-        final status = _getStatus(date, shift.id);
-        updates.add(
-          AvailabilityUpdate(date: date, shiftDefId: shift.id, status: status),
-        );
+      for (int i = 0; i < 7; i++) {
+        final date = weekStart.add(Duration(days: i));
+        final dateStr = date.toIso8601String().split('T')[0];
+        if (blockedDates.contains(dateStr)) continue;
+
+        for (final shift in widget.shifts) {
+          final key = _getKey(date, shift.id);
+          final status = draftMap[key] ?? AvailabilityStatus.unavailable;
+          updates.add(
+            AvailabilityUpdate(date: date, shiftDefId: shift.id, status: status),
+          );
+        }
       }
     }
 
     try {
       await ref.read(apiServiceProvider).updateAvailability(updates);
 
+      // Invalidate cached availability provider for every saved week
+      for (final weekKey in weeksToSave) {
+        final ws = _dirtyWeekStarts[weekKey];
+        if (ws != null) {
+          _savedByWeek[weekKey] = Map<String, AvailabilityStatus>.from(
+            _draftByWeek[weekKey] ?? const {},
+          );
+          _hasExistingByWeek[weekKey] = true;
+          ref.invalidate(
+            availabilityProvider(DateRange(ws, ws.add(const Duration(days: 6)))),
+          );
+        }
+      }
+
       if (mounted) {
+        final savedCount = weeksToSave.length;
         setState(() {
-          _hasChanges = false;
+          _draftByWeek.clear();
+          _dirtyWeeks.clear();
+          _dirtyWeekStarts.clear();
           _hasExistingData = true;
           _isEditing = false;
+          _isSaving = false;
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('✓ Dostępność zapisana'),
-            backgroundColor: Colors.green,
-          ),
+        _syncUnsavedProvider();
+        AppToast.show(
+          context,
+          savedCount > 1
+              ? 'Dostępność zapisana ($savedCount tyg.)'
+              : 'Dostępność zapisana',
+          type: ToastType.success,
         );
       }
+      return true;
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Błąd: $e')));
+        setState(() => _isSaving = false);
+        AppToast.show(context, 'Błąd zapisu: $e', type: ToastType.error);
       }
+      return false;
     }
+  }
+
+  String _formatDirtyWeeksLabel() {
+    final sortedKeys = _dirtyWeeks.toList()..sort();
+    final labels = sortedKeys.map((k) {
+      final dt = _dirtyWeekStarts[k];
+      if (dt == null) return k;
+      return DateFormat('d MMM', 'pl_PL').format(dt);
+    }).toList();
+    return labels.join(', ');
   }
 
   Color _getStatusColor(AvailabilityStatus status) {
@@ -363,10 +488,10 @@ class _AvailabilityGridState extends ConsumerState<AvailabilityGrid> {
           ),
         ),
 
-        // Save Button
-        if (_isEditing && _hasChanges)
+        // Save bar — visible whenever ANY week has unsaved drafts
+        if (_dirtyWeeks.isNotEmpty)
           Container(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             decoration: BoxDecoration(
               color: Colors.white,
               boxShadow: [
@@ -377,21 +502,71 @@ class _AvailabilityGridState extends ConsumerState<AvailabilityGrid> {
                 ),
               ],
             ),
-            child: SizedBox(
-              width: double.infinity,
-              height: 50,
-              child: ElevatedButton.icon(
-                onPressed: _saveChanges,
-                icon: const Icon(Icons.save),
-                label: Text(_hasExistingData ? 'Zapisz zmiany' : 'Zapisz'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Theme.of(context).colorScheme.primary,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_dirtyWeeks.length > 1 ||
+                    !_dirtyWeeks.contains(_currentWeekKey))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      'Niezapisane tygodnie (${_dirtyWeeks.length}): ${_formatDirtyWeeksLabel()}',
+                      style: GoogleFonts.inter(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.orange.shade800,
+                      ),
+                    ),
                   ),
+                Row(
+                  children: [
+                    OutlinedButton(
+                      onPressed: _isSaving ? null : discardAllDrafts,
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 46),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      child: const Text('Odrzuć'),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: SizedBox(
+                        height: 46,
+                        child: ElevatedButton.icon(
+                          onPressed: _isSaving ? null : saveAllDrafts,
+                          icon:
+                              _isSaving
+                                  ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                  : const Icon(Icons.save),
+                          label: Text(
+                            _dirtyWeeks.length > 1
+                                ? 'Zapisz wszystkie (${_dirtyWeeks.length} tyg.)'
+                                : 'Zapisz zmiany',
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor:
+                                Theme.of(context).colorScheme.primary,
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
+              ],
             ),
           ),
       ],

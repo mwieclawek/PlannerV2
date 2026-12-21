@@ -40,6 +40,7 @@ from ..schemas import (
     HaccpDeviceCreate,
     HaccpLogCreate,
 )
+from ..utils.pdf_fonts import register_polish_pdf_fonts
 from .push_service import PushService, send_push_to_tokens
 
 logger = logging.getLogger(__name__)
@@ -557,27 +558,28 @@ class OperationsService:
 
     def export_monthly_payroll_pdf(self, year: int, month: int) -> BytesIO:
         summary = self.get_monthly_payroll(year, month)
+        font_regular, font_bold = register_polish_pdf_fonts()
         buffer = BytesIO()
         p = canvas.Canvas(buffer, pagesize=A4)
         width, height = A4
         y = height - 50
 
-        p.setFont("Helvetica-Bold", 16)
-        p.drawString(40, y, f"Payroll Report / Lista Plac: {year}-{month:02d}")
+        p.setFont(font_bold, 16)
+        p.drawString(40, y, f"Payroll Report / Lista Płac: {year}-{month:02d}")
         y -= 25
 
-        p.setFont("Helvetica", 10)
+        p.setFont(font_regular, 10)
         p.drawString(
             40,
             y,
-            f"Utarg miesieczny: {summary['total_monthly_revenue']:.2f} PLN | "
+            f"Utarg miesięczny: {summary['total_monthly_revenue']:.2f} PLN | "
             f"Koszt pracy (baza): {summary['total_base_pay']:.2f} PLN | "
             f"Labor Cost: {summary['monthly_labor_cost_pct']:.1f}%",
         )
         y -= 25
 
         # Table header
-        p.setFont("Helvetica-Bold", 9)
+        p.setFont(font_bold, 9)
         p.drawString(40, y, "Pracownik")
         p.drawString(180, y, "Stawka")
         p.drawString(235, y, "Godz. zatw.")
@@ -588,12 +590,12 @@ class OperationsService:
         p.line(40, y - 5, 555, y - 5)
         y -= 20
 
-        p.setFont("Helvetica", 9)
+        p.setFont(font_regular, 9)
         for item in summary["items"]:
             if y < 60:
                 p.showPage()
                 y = height - 50
-                p.setFont("Helvetica", 9)
+                p.setFont(font_regular, 9)
             p.drawString(40, y, str(item["user_name"])[:25])
             p.drawString(180, y, f"{item['hourly_rate']:.2f}")
             p.drawString(235, y, f"{item['confirmed_hours']:.1f}h")
@@ -605,7 +607,7 @@ class OperationsService:
 
         y -= 10
         p.line(40, y + 8, 555, y + 8)
-        p.setFont("Helvetica-Bold", 10)
+        p.setFont(font_bold, 10)
         p.drawString(40, y - 5, "RAZEM:")
         p.drawString(235, y - 5, f"{summary['total_confirmed_hours']:.1f}h")
         p.drawString(300, y - 5, f"{summary['total_pending_hours']:.1f}h")

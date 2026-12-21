@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import '../../providers/providers.dart';
 import '../../models/models.dart';
+import '../../utils/app_toast.dart';
 import '../../widgets/schedule_viewer.dart';
 
 class SchedulerTab extends ConsumerStatefulWidget {
@@ -238,9 +239,7 @@ class _SchedulerTabState extends ConsumerState<SchedulerTab> {
     } catch (e) {
       if (mounted) {
         Navigator.pop(context); // pop loading
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Błąd: $e')));
+        AppToast.show(context, 'Błąd: $e', type: ToastType.error);
       }
       return;
     }
@@ -636,16 +635,10 @@ class _SchedulerTabState extends ConsumerState<SchedulerTab> {
     _updateUnsavedChanges(true);
 
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('Przypisanie dodane (zapisz aby zachować)'),
-          backgroundColor: Theme.of(context).colorScheme.primary,
-          action: SnackBarAction(
-            label: 'Zapisz',
-            textColor: Colors.white,
-            onPressed: _saveChanges,
-          ),
-        ),
+      AppToast.show(
+        context,
+        'Przypisanie dodane (zapisz aby zachować)',
+        type: ToastType.info,
       );
     }
   }
@@ -989,16 +982,10 @@ class _SchedulerTabState extends ConsumerState<SchedulerTab> {
     _updateUnsavedChanges(true);
 
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('Przypisanie usunięte (zapisz aby zachować)'),
-          backgroundColor: Theme.of(context).colorScheme.tertiary,
-          action: SnackBarAction(
-            label: 'Zapisz',
-            textColor: Colors.white,
-            onPressed: _saveChanges,
-          ),
-        ),
+      AppToast.show(
+        context,
+        'Przypisanie usunięte (zapisz aby zachować)',
+        type: ToastType.warning,
       );
     }
   }
@@ -1022,25 +1009,22 @@ class _SchedulerTabState extends ConsumerState<SchedulerTab> {
         _originalEntries = List.from(_scheduleEntries);
       });
       _updateUnsavedChanges(false);
-      _updateUnsavedChanges(false);
       await _loadSchedule(); // Auto-refresh to ensure data consistency
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('✓ Zmiany zapisane'),
-            backgroundColor: Colors.green.shade600,
-          ),
+        AppToast.show(
+          context,
+          'Zmiany zapisane',
+          type: ToastType.success,
         );
       }
     } catch (e) {
       setState(() => _isSaving = false);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Błąd zapisu: $e'),
-            backgroundColor: Theme.of(context).colorScheme.error,
-          ),
+        AppToast.show(
+          context,
+          'Błąd zapisu: $e',
+          type: ToastType.error,
         );
       }
     }
@@ -1076,20 +1060,18 @@ class _SchedulerTabState extends ConsumerState<SchedulerTab> {
       final count = res['count'] ?? 0;
       await _loadSchedule();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('✓ Opublikowano grafik ($count zmian). Powiadomienia zostały wysłane.'),
-            backgroundColor: Colors.teal.shade700,
-          ),
+        AppToast.show(
+          context,
+          'Opublikowano grafik ($count zmian). Powiadomienia zostały wysłane.',
+          type: ToastType.success,
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Błąd publikacji grafiku: $e'),
-            backgroundColor: Theme.of(context).colorScheme.error,
-          ),
+        AppToast.show(
+          context,
+          'Błąd publikacji grafiku: $e',
+          type: ToastType.error,
         );
       }
     } finally {
@@ -1332,13 +1314,10 @@ class _SchedulerTabState extends ConsumerState<SchedulerTab> {
               _solverExplanation != null
                   ? ' • pokrycie ${_solverExplanation!.coveragePct.toStringAsFixed(0)}%'
                   : '';
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                '✓ Wygenerowano grafik (${result['count']} przypisań$covSuffix)',
-              ),
-              backgroundColor: Colors.green,
-            ),
+          AppToast.show(
+            context,
+            'Wygenerowano grafik (${result['count']} przypisań$covSuffix)',
+            type: ToastType.success,
           );
         }
       } else {
@@ -1354,13 +1333,10 @@ class _SchedulerTabState extends ConsumerState<SchedulerTab> {
         });
 
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                '⚠ Nie udało się wygenerować grafiku - sprawdź wymagania i dostępność',
-              ),
-              backgroundColor: Theme.of(context).colorScheme.error,
-            ),
+          AppToast.show(
+            context,
+            'Nie udało się wygenerować grafiku - sprawdź wymagania i dostępność',
+            type: ToastType.error,
           );
         }
       }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
+import 'package:firebase_core/firebase_core.dart';
 import '../providers/providers.dart';
 import '../screens/login_screen.dart';
 import '../screens/employee/employee_dashboard.dart';
@@ -9,11 +10,42 @@ import '../screens/manager/manager_dashboard.dart';
 import '../screens/server_setup_screen.dart';
 import '../screens/sysadmin/sysadmin_dashboard.dart';
 import '../providers/config_provider.dart';
+import '../widgets/app_logo.dart';
 
 import '../providers/module_provider.dart';
 import '../screens/pos/manager_setup_screen.dart';
 import '../screens/pos/waiter_tables_screen.dart';
 import '../screens/pos/kds_screen.dart';
+
+/// Lightweight startup splash screen displayed while auth state is loading,
+/// preventing the Login screen from flashing in PWA launches.
+class SplashScreen extends StatelessWidget {
+  const SplashScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFFAFDFC),
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const AppLogo(size: 72),
+            const SizedBox(height: 24),
+            SizedBox(
+              width: 28,
+              height: 28,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.8,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 /// Listenable that notifies when auth state or module state changes
 class RouterNotifierListenable extends ChangeNotifier {
@@ -38,21 +70,24 @@ final routerProvider = Provider<GoRouter>((ref) {
   const bool posEnabled = kPosModuleDefaultEnabled;
 
   return GoRouter(
-    initialLocation: '/login',
+    initialLocation: '/splash',
     refreshListenable: routerListenable,
     observers: [
-      FirebaseAnalyticsObserver(analytics: FirebaseAnalytics.instance),
+      if (Firebase.apps.isNotEmpty)
+        FirebaseAnalyticsObserver(analytics: FirebaseAnalytics.instance),
     ],
     redirect: (context, state) {
       final configUrl = ref.read(configProvider);
       final isSetupRoute = state.matchedLocation == '/setup';
+      final isSplashRoute = state.matchedLocation == '/splash';
+      final isLoginRoute = state.matchedLocation == '/login';
 
       if (configUrl == null) {
         return isSetupRoute ? null : '/setup';
       }
 
       if (isSetupRoute) {
-        return '/login';
+        return '/splash';
       }
 
       final authState = ref.read(authProvider);
@@ -60,14 +95,13 @@ final routerProvider = Provider<GoRouter>((ref) {
       final user = authState.value;
       final isLoggedIn = user != null;
 
-      final isLoginRoute = state.matchedLocation == '/login';
-
       if (isLoading) {
-        return null; // Wait for auth check
+        // Never show /login while auth check is pending
+        return isSplashRoute ? null : '/splash';
       }
 
-      if (!isLoggedIn && !isLoginRoute) {
-        return '/login';
+      if (!isLoggedIn) {
+        return isLoginRoute ? null : '/login';
       }
 
       if (isLoggedIn) {
@@ -86,7 +120,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           return user.isManager ? '/manager' : '/employee';
         }
 
-        if (isLoginRoute) {
+        if (isLoginRoute || isSplashRoute) {
           if (!posEnabled || activeModule == AppModule.planning) {
             return user.isManager ? '/manager' : '/employee';
           } else {
@@ -122,6 +156,10 @@ final routerProvider = Provider<GoRouter>((ref) {
     },
     routes: [
       // Common Auth/Setup
+      GoRoute(
+        path: '/splash',
+        builder: (context, state) => const SplashScreen(),
+      ),
       GoRoute(
         path: '/setup',
         builder: (context, state) => const ServerSetupScreen(),

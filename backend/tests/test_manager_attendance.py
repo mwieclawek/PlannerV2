@@ -216,6 +216,115 @@ class TestGetAllAttendance:
         assert record["was_scheduled"] is False
         assert record["status"] == "PENDING"
 
+    @pytest.mark.anyio
+    async def test_filter_by_user_id_and_sorting(self, client, session, manager_with_token):
+        _, headers = manager_with_token
+        emp_a = User(
+            username=f"emp_a_{uuid4().hex[:6]}",
+            password_hash=get_password_hash("secret"),
+            full_name="Anna Kowalska",
+            role_system=RoleSystem.EMPLOYEE,
+        )
+        emp_l = User(
+            username=f"emp_l_{uuid4().hex[:6]}",
+            password_hash=get_password_hash("secret"),
+            full_name="Łukasz Nowak",
+            role_system=RoleSystem.EMPLOYEE,
+        )
+        emp_z = User(
+            username=f"emp_z_{uuid4().hex[:6]}",
+            password_hash=get_password_hash("secret"),
+            full_name="Zofia Zielińska",
+            role_system=RoleSystem.EMPLOYEE,
+        )
+        session.add_all([emp_a, emp_l, emp_z])
+        session.commit()
+        session.refresh(emp_a)
+        session.refresh(emp_l)
+        session.refresh(emp_z)
+
+        session.add_all([
+            Attendance(
+                user_id=emp_z.id, date=date(2026, 7, 1),
+                check_in=time(8, 0), check_out=time(16, 0),
+                was_scheduled=True, status=AttendanceStatus.PENDING,
+            ),
+            Attendance(
+                user_id=emp_l.id, date=date(2026, 7, 5),
+                check_in=time(8, 0), check_out=time(16, 0),
+                was_scheduled=True, status=AttendanceStatus.CONFIRMED,
+            ),
+            Attendance(
+                user_id=emp_a.id, date=date(2026, 7, 3),
+                check_in=time(8, 0), check_out=time(16, 0),
+                was_scheduled=True, status=AttendanceStatus.REJECTED,
+            ),
+        ])
+        session.commit()
+
+        # Filter by user_id
+        r_user = await client.get(
+            "/manager/attendance",
+            params={"start_date": "2026-07-01", "end_date": "2026-07-31", "user_id": str(emp_l.id)},
+            headers=headers,
+        )
+        assert r_user.status_code == 200
+        assert [row["user_name"] for row in r_user.json()] == ["Łukasz Nowak"]
+
+        # Sort by date desc / asc
+        r_date_desc = await client.get(
+            "/manager/attendance",
+            params={"start_date": "2026-07-01", "end_date": "2026-07-31", "sort_by": "date", "sort_dir": "desc"},
+            headers=headers,
+        )
+        assert [row["date"] for row in r_date_desc.json()] == ["2026-07-05", "2026-07-03", "2026-07-01"]
+
+        r_date_asc = await client.get(
+            "/manager/attendance",
+            params={"start_date": "2026-07-01", "end_date": "2026-07-31", "sort_by": "date", "sort_dir": "asc"},
+            headers=headers,
+        )
+        assert [row["date"] for row in r_date_asc.json()] == ["2026-07-01", "2026-07-03", "2026-07-05"]
+
+        # Sort by employee asc / desc (Polish collation: Anna < Łukasz < Zofia)
+        r_emp_asc = await client.get(
+            "/manager/attendance",
+            params={"start_date": "2026-07-01", "end_date": "2026-07-31", "sort_by": "employee", "sort_dir": "asc"},
+            headers=headers,
+        )
+        assert [row["user_name"] for row in r_emp_asc.json()] == ["Anna Kowalska", "Łukasz Nowak", "Zofia Zielińska"]
+
+        r_emp_desc = await client.get(
+            "/manager/attendance",
+            params={"start_date": "2026-07-01", "end_date": "2026-07-31", "sort_by": "employee", "sort_dir": "desc"},
+            headers=headers,
+        )
+        assert [row["user_name"] for row in r_emp_desc.json()] == ["Zofia Zielińska", "Łukasz Nowak", "Anna Kowalska"]
+
+        # Sort by status asc
+        r_status = await client.get(
+            "/manager/attendance",
+            params={"start_date": "2026-07-01", "end_date": "2026-07-31", "sort_by": "status", "sort_dir": "asc"},
+            headers=headers,
+        )
+        assert [row["status"] for row in r_status.json()] == ["CONFIRMED", "PENDING", "REJECTED"]
+
+    @pytest.mark.anyio
+    async def test_invalid_sort_params_return_400(self, client, manager_with_token):
+        _, headers = manager_with_token
+        r1 = await client.get(
+            "/manager/attendance",
+            params={"start_date": "2026-07-01", "end_date": "2026-07-31", "sort_by": "bogus"},
+            headers=headers,
+        )
+        assert r1.status_code == 400
+        r2 = await client.get(
+            "/manager/attendance",
+            params={"start_date": "2026-07-01", "end_date": "2026-07-31", "sort_dir": "up"},
+            headers=headers,
+        )
+        assert r2.status_code == 400
+
 
 # ---- GET /manager/employee-hours ----
 

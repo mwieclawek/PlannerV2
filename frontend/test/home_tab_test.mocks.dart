@@ -301,6 +301,32 @@ class MockApiService extends _i1.Mock implements _i4.ApiService {
           as _i6.Future<void>);
 
   @override
+  _i6.Future<void> saveCachedUser(_i3.User? user) =>
+      (super.noSuchMethod(
+            Invocation.method(#saveCachedUser, [user]),
+            returnValue: _i6.Future<void>.value(),
+            returnValueForMissingStub: _i6.Future<void>.value(),
+          )
+          as _i6.Future<void>);
+
+  @override
+  _i6.Future<_i3.User?> getCachedUser() =>
+      (super.noSuchMethod(
+            Invocation.method(#getCachedUser, []),
+            returnValue: _i6.Future<_i3.User?>.value(),
+          )
+          as _i6.Future<_i3.User?>);
+
+  @override
+  _i6.Future<void> clearCachedUser() =>
+      (super.noSuchMethod(
+            Invocation.method(#clearCachedUser, []),
+            returnValue: _i6.Future<void>.value(),
+            returnValueForMissingStub: _i6.Future<void>.value(),
+          )
+          as _i6.Future<void>);
+
+  @override
   _i6.Future<void> changePassword(String? oldPassword, String? newPassword) =>
       (super.noSuchMethod(
             Invocation.method(#changePassword, [oldPassword, newPassword]),
@@ -951,12 +977,20 @@ class MockApiService extends _i1.Mock implements _i4.ApiService {
     DateTime? startDate,
     DateTime? endDate, {
     String? status,
+    String? userId,
+    String? sortBy,
+    String? sortDir,
   }) =>
       (super.noSuchMethod(
             Invocation.method(
               #getAllAttendance,
               [startDate, endDate],
-              {#status: status},
+              {
+                #status: status,
+                #userId: userId,
+                #sortBy: sortBy,
+                #sortDir: sortDir,
+              },
             ),
             returnValue: _i6.Future<List<Map<String, dynamic>>>.value(
               <Map<String, dynamic>>[],
@@ -977,20 +1011,35 @@ class MockApiService extends _i1.Mock implements _i4.ApiService {
     DateTime? startDate,
     DateTime? endDate, {
     String? status,
+    String? userId,
+    String? sortBy,
+    String? sortDir,
     String? token,
   }) =>
       (super.noSuchMethod(
             Invocation.method(
               #getAttendanceExportUrl,
               [startDate, endDate],
-              {#status: status, #token: token},
+              {
+                #status: status,
+                #userId: userId,
+                #sortBy: sortBy,
+                #sortDir: sortDir,
+                #token: token,
+              },
             ),
             returnValue: _i5.dummyValue<String>(
               this,
               Invocation.method(
                 #getAttendanceExportUrl,
                 [startDate, endDate],
-                {#status: status, #token: token},
+                {
+                  #status: status,
+                  #userId: userId,
+                  #sortBy: sortBy,
+                  #sortDir: sortDir,
+                  #token: token,
+                },
               ),
             ),
           )

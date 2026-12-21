@@ -22,6 +22,7 @@ from ..schemas import (
 )
 from ..services.manager_service import ManagerService
 from ..services.log_service import log_event
+from ..utils.pdf_fonts import register_polish_pdf_fonts
 import logging
 
 logger = logging.getLogger(__name__)
@@ -420,164 +421,308 @@ def reject_attendance(
     )
     return {"status": "rejected"}
 
+_PL_SORT_MAP = str.maketrans({
+    "ą": "a\x01",
+    "ć": "c\x01",
+    "ę": "e\x01",
+    "ł": "l\x01",
+    "ń": "n\x01",
+    "ó": "o\x01",
+    "ś": "s\x01",
+    "ź": "z\x01",
+    "ż": "z\x02",
+})
+
+_ATTENDANCE_STATUS_PL = {
+    AttendanceStatus.PENDING: "Oczekujące",
+    AttendanceStatus.CONFIRMED: "Potwierdzone",
+    AttendanceStatus.REJECTED: "Odrzucone",
+}
+
+_ATTENDANCE_SORT_LABELS_PL = {
+    ("date", "desc"): "Data (najnowsze)",
+    ("date", "asc"): "Data (najstarsze)",
+    ("employee", "asc"): "Pracownik (A–Z)",
+    ("employee", "desc"): "Pracownik (Z–A)",
+    ("status", "asc"): "Status (A–Z)",
+    ("status", "desc"): "Status (Z–A)",
+}
+
+
+def _pl_sort_key(text: Optional[str]) -> str:
+    return (text or "").casefold().translate(_PL_SORT_MAP)
+
+
+def _query_attendance_records(
+    session: Session,
+    tenant_id: int,
+    start_date: date,
+    end_date: date,
+    status: Optional[str] = None,
+    user_id: Optional[UUID] = None,
+    sort_by: str = "date",
+    sort_dir: str = "desc",
+):
+    sort_by_norm = (sort_by or "date").strip().lower()
+    sort_dir_norm = (sort_dir or "desc").strip().lower()
+
+    if sort_by_norm not in {"date", "employee", "status"}:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid sort_by: {sort_by}. Must be date, employee, or status.",
+        )
+    if sort_dir_norm not in {"asc", "desc"}:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid sort_dir: {sort_dir}. Must be asc or desc.",
+        )
+
+    status_enum: Optional[AttendanceStatus] = None
+    if status:
+        try:
+            status_enum = AttendanceStatus(status.upper())
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid status: {status}. Must be PENDING, CONFIRMED, or REJECTED.",
+            )
+
+    query = (
+        select(Attendance)
+        .where(
+            Attendance.date >= start_date,
+            Attendance.date <= end_date,
+        )
+        .join(User, Attendance.user_id == User.id)
+        .where(User.tenant_id == tenant_id)
+    )
+
+    if status_enum is not None:
+        query = query.where(Attendance.status == status_enum)
+
+    filter_user: Optional[User] = None
+    if user_id is not None:
+        query = query.where(Attendance.user_id == user_id)
+        candidate = session.get(User, user_id)
+        if candidate is not None and candidate.tenant_id == tenant_id:
+            filter_user = candidate
+
+    attendances = list(session.exec(query).all())
+    reverse = sort_dir_norm == "desc"
+
+    if sort_by_norm == "date":
+        attendances.sort(
+            key=lambda a: (
+                _pl_sort_key(a.user.full_name if a.user else ""),
+                a.check_in,
+            )
+        )
+        attendances.sort(key=lambda a: a.date, reverse=reverse)
+    elif sort_by_norm == "employee":
+        attendances.sort(key=lambda a: (a.date, a.check_in))
+        attendances.sort(
+            key=lambda a: _pl_sort_key(a.user.full_name if a.user else ""),
+            reverse=reverse,
+        )
+    else:  # status
+        attendances.sort(
+            key=lambda a: (
+                -a.date.toordinal(),
+                _pl_sort_key(a.user.full_name if a.user else ""),
+            )
+        )
+        attendances.sort(key=lambda a: a.status.value, reverse=reverse)
+
+    return attendances, status_enum, filter_user, sort_by_norm, sort_dir_norm
+
+
 @router.get("/attendance/export")
 async def export_attendance_pdf(
     start_date: date,
     end_date: date,
     status: Optional[str] = Query(None, description="Filter by status: PENDING, CONFIRMED, REJECTED"),
+    user_id: Optional[UUID] = Query(None, description="Filtruj po pracowniku"),
+    sort_by: str = Query("date", description="Pole sortowania: date, employee, status"),
+    sort_dir: str = Query("desc", description="Kierunek sortowania: asc, desc"),
     token: Optional[str] = Query(None),
     session: Session = Depends(get_session)
 ):
-    """Export attendance list to PDF"""
-    # Verify auth via token query param
+    """Export attendance list to PDF (Polish UTF-8 fonts, filtering, sorting)."""
     if not token:
         raise HTTPException(status_code=401, detail="Not authenticated")
-    
+
     user = await verify_user_token(token, session)
-    # Check if user is manager (using RoleSystem enum from models)
     if user.role_system != RoleSystem.MANAGER:
         raise HTTPException(status_code=403, detail="Not authorized")
 
-    query = select(Attendance).where(
-        Attendance.date >= start_date,
-        Attendance.date <= end_date
-    ).join(User, Attendance.user_id == User.id).where(User.tenant_id == user.tenant_id)
-    
-    if status:
-        try:
-            status_enum = AttendanceStatus(status.upper())
-            query = query.where(Attendance.status == status_enum)
-        except ValueError:
-            raise HTTPException(status_code=400, detail=f"Invalid status: {status}")
-            
-    attendances = session.exec(query).all()
-    
-    # Calculate hours
+    attendances, status_enum, filter_user, sort_by_norm, sort_dir_norm = _query_attendance_records(
+        session=session,
+        tenant_id=user.tenant_id,
+        start_date=start_date,
+        end_date=end_date,
+        status=status,
+        user_id=user_id,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+    )
+
+    # Calculate confirmed hours summary
     hours_map = {}
     for att in attendances:
         if att.status == AttendanceStatus.CONFIRMED and not getattr(att, "is_absent", False):
             start_dt = datetime.combine(att.date, att.check_in)
             end_dt = datetime.combine(att.date, att.check_out)
             if end_dt <= start_dt:
-                 end_dt += timedelta(days=1)
-            duration = (end_dt - start_dt).total_seconds() / 3600
-            
-            user_name = att.user.full_name
-            hours_map[user_name] = hours_map.get(user_name, 0) + duration
+                end_dt += timedelta(days=1)
+            duration = (end_dt - start_dt).total_seconds() / 3600.0
+            user_name = att.user.full_name if att.user else "-"
+            hours_map[user_name] = hours_map.get(user_name, 0.0) + duration
+
+    font_regular, font_bold = register_polish_pdf_fonts()
 
     # Generate PDF
     buffer = BytesIO()
     p = canvas.Canvas(buffer, pagesize=A4)
     width, height = A4
-    y = height - 50
-    
-    # Title
-    p.setFont("Helvetica-Bold", 16)
-    p.drawString(50, y, f"Attendance List: {start_date} - {end_date}")
-    y -= 30
-    
-    # Filters
-    p.setFont("Helvetica", 10)
-    if status:
-        p.drawString(50, y, f"Filter Status: {status}")
-        y -= 20
-        
-    # Table Header
-    y -= 20
-    p.setFont("Helvetica-Bold", 10)
-    p.drawString(50, y, "Employee")
-    p.drawString(200, y, "Date")
-    p.drawString(300, y, "Time")
-    p.drawString(400, y, "Status")
-    p.line(50, y-5, 500, y-5)
-    y -= 20
-    
-    # Data
-    p.setFont("Helvetica", 10)
-    for att in attendances:
-        if y < 50:
-            p.showPage()
-            y = height - 50
-            p.setFont("Helvetica-Bold", 10) # Re-print header? Simplified: just continue
-            p.drawString(50, y, "Employee")
-            p.drawString(200, y, "Date")
-            p.drawString(300, y, "Time")
-            p.drawString(400, y, "Status")
-            y -= 20
-            p.setFont("Helvetica", 10)
-            
-        p.drawString(50, y, att.user.full_name)
-        p.drawString(200, y, str(att.date))
-        if getattr(att, "is_absent", False):
-            p.drawString(300, y, "NIEOBECNY")
-        else:
-            p.drawString(300, y, f"{att.check_in.strftime('%H:%M')} - {att.check_out.strftime('%H:%M')}")
-        p.drawString(400, y, att.status.value)
-        y -= 15
-        
-    # Summary Table
-    if y < 100:
-        p.showPage()
-        y = height - 50
-    
-    y -= 30
-    p.line(50, y+10, 500, y+10) # Separator
-    p.setFont("Helvetica-Bold", 12)
-    p.drawString(50, y, "Hours Summary")
-    y -= 20
-    p.setFont("Helvetica-Bold", 10)
-    p.drawString(50, y, "Employee")
-    p.drawString(200, y, "Total Hours")
-    y -= 20
-    p.setFont("Helvetica", 10)
-    
-    for name, hours in hours_map.items():
-        if y < 50:
-             p.showPage()
-             y = height - 50
-             p.setFont("Helvetica-Bold", 10)
-             p.drawString(50, y, "Employee")
-             p.drawString(200, y, "Total Hours")
-             y -= 20
-             p.setFont("Helvetica", 10)
+    y = height - 48
 
-        p.drawString(50, y, name)
-        p.drawString(200, y, f"{hours:.1f}")
+    def _draw_detail_header(curr_y: float) -> float:
+        p.setFont(font_bold, 10)
+        p.drawString(45, curr_y, "Pracownik")
+        p.drawString(195, curr_y, "Data")
+        p.drawString(275, curr_y, "Godziny")
+        p.drawString(370, curr_y, "Czas")
+        p.drawString(435, curr_y, "Status")
+        p.line(45, curr_y - 5, 550, curr_y - 5)
+        p.setFont(font_regular, 9)
+        return curr_y - 19
+
+    def _draw_summary_header(curr_y: float) -> float:
+        p.setFont(font_bold, 10)
+        p.drawString(45, curr_y, "Pracownik")
+        p.drawString(260, curr_y, "Łącznie godzin")
+        p.line(45, curr_y - 5, 550, curr_y - 5)
+        p.setFont(font_regular, 9)
+        return curr_y - 19
+
+    # Title
+    p.setFont(font_bold, 15)
+    p.drawString(
+        45,
+        y,
+        f"Raport obecności: {start_date.strftime('%d.%m.%Y')} – {end_date.strftime('%d.%m.%Y')}",
+    )
+    y -= 24
+
+    # Active filters & sort bar
+    filter_parts = []
+    if filter_user is not None:
+        filter_parts.append(f"Pracownik: {filter_user.full_name}")
+    elif user_id is not None:
+        filter_parts.append(f"Pracownik: {user_id}")
+    if status_enum is not None:
+        filter_parts.append(f"Status: {_ATTENDANCE_STATUS_PL.get(status_enum, status_enum.value)}")
+    sort_label = _ATTENDANCE_SORT_LABELS_PL.get((sort_by_norm, sort_dir_norm), f"{sort_by_norm} ({sort_dir_norm})")
+    filter_parts.append(f"Sortowanie: {sort_label}")
+
+    p.setFont(font_regular, 9)
+    p.setFillColor(colors.HexColor("#334155"))
+    p.drawString(45, y, " | ".join(filter_parts))
+    p.setFillColor(colors.black)
+    y -= 24
+
+    # Detail table header
+    y = _draw_detail_header(y)
+
+    # Data rows
+    for att in attendances:
+        if y < 55:
+            p.showPage()
+            y = height - 48
+            y = _draw_detail_header(y)
+
+        emp_name = (att.user.full_name if att.user else "-")[:28]
+        p.drawString(45, y, emp_name)
+        p.drawString(195, y, att.date.strftime("%d.%m.%Y"))
+        if getattr(att, "is_absent", False):
+            p.drawString(275, y, "Nieobecny")
+            p.drawString(370, y, "-")
+        else:
+            start_dt = datetime.combine(att.date, att.check_in)
+            end_dt = datetime.combine(att.date, att.check_out)
+            if end_dt <= start_dt:
+                end_dt += timedelta(days=1)
+            duration = (end_dt - start_dt).total_seconds() / 3600.0
+            p.drawString(275, y, f"{att.check_in.strftime('%H:%M')} – {att.check_out.strftime('%H:%M')}")
+            p.drawString(370, y, f"{duration:.1f} h")
+        status_pl = _ATTENDANCE_STATUS_PL.get(att.status, att.status.value)
+        p.drawString(435, y, status_pl)
         y -= 15
+
+    # Summary Table
+    if y < 110:
+        p.showPage()
+        y = height - 48
+
+    y -= 20
+    p.line(45, y + 12, 550, y + 12)
+    p.setFont(font_bold, 12)
+    p.drawString(45, y - 4, "Podsumowanie godzin (potwierdzone)")
+    y -= 26
+    y = _draw_summary_header(y)
+
+    total_hours = 0.0
+    for name, hours in sorted(hours_map.items(), key=lambda kv: _pl_sort_key(kv[0])):
+        if y < 55:
+            p.showPage()
+            y = height - 48
+            y = _draw_summary_header(y)
+        p.drawString(45, y, name[:38])
+        p.drawString(260, y, f"{hours:.1f} h")
+        total_hours += hours
+        y -= 15
+
+    y -= 6
+    p.line(45, y + 10, 550, y + 10)
+    p.setFont(font_bold, 10)
+    p.drawString(45, y - 4, "RAZEM")
+    p.drawString(260, y - 4, f"{total_hours:.1f} h")
 
     p.save()
     buffer.seek(0)
-    
+
+    filename = f"raport_obecnosci_{start_date.isoformat()}_{end_date.isoformat()}.pdf"
     return StreamingResponse(
         buffer,
         media_type="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename=attendance_export.pdf"}
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
 
 @router.get("/attendance")
 def get_all_attendance(
     start_date: date,
     end_date: date,
     status: Optional[str] = Query(None, description="Filter by status: PENDING, CONFIRMED, REJECTED"),
+    user_id: Optional[UUID] = Query(None, description="Filtruj po pracowniku"),
+    sort_by: str = Query("date", description="Pole sortowania: date, employee, status"),
+    sort_dir: str = Query("desc", description="Kierunek sortowania: asc, desc"),
     session: Session = Depends(get_session),
     _: User = Depends(get_manager_user),
     tenant_id: int = Depends(require_tenant),
 ):
-    """Get all attendance records within date range, optionally filtered by status"""
-    query = select(Attendance).where(
-        Attendance.date >= start_date,
-        Attendance.date <= end_date
-    ).join(User, Attendance.user_id == User.id).where(User.tenant_id == tenant_id)
-    
-    if status:
-        try:
-            status_enum = AttendanceStatus(status.upper())
-            query = query.where(Attendance.status == status_enum)
-        except ValueError:
-            raise HTTPException(status_code=400, detail=f"Invalid status: {status}. Must be PENDING, CONFIRMED, or REJECTED.")
-    
-    attendances = session.exec(query).all()
-    
+    """Get all attendance records within date range, optionally filtered and sorted."""
+    attendances, _, _, _, _ = _query_attendance_records(
+        session=session,
+        tenant_id=tenant_id,
+        start_date=start_date,
+        end_date=end_date,
+        status=status,
+        user_id=user_id,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+    )
+
     return [{
         "id": str(a.id),
         "user_id": str(a.user_id),

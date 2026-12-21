@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
+import '../../models/models.dart';
 import '../../providers/providers.dart';
+import '../../utils/app_toast.dart';
 import 'leave_management_tab.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -19,16 +21,48 @@ class _AttendanceApprovalTabState extends ConsumerState<AttendanceApprovalTab>
   late TabController _tabController;
 
   List<Map<String, dynamic>> _attendances = [];
+  List<TeamMember> _employees = [];
   bool _isLoading = false;
   String? _error;
   DateTime _startDate = DateTime.now().subtract(const Duration(days: 30));
   DateTime _endDate = DateTime.now();
   String? _statusFilter; // null = all, or PENDING, CONFIRMED, REJECTED
+  String? _selectedUserId; // null = all employees
+  String _sortOption = 'date_desc';
+
+  String get _sortBy {
+    switch (_sortOption) {
+      case 'date_asc':
+      case 'date_desc':
+        return 'date';
+      case 'employee_asc':
+      case 'employee_desc':
+        return 'employee';
+      case 'status_asc':
+        return 'status';
+      default:
+        return 'date';
+    }
+  }
+
+  String get _sortDir {
+    switch (_sortOption) {
+      case 'date_asc':
+      case 'employee_asc':
+      case 'status_asc':
+        return 'asc';
+      case 'date_desc':
+      case 'employee_desc':
+      default:
+        return 'desc';
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
+    _loadEmployees();
     _loadAttendance();
   }
 
@@ -36,6 +70,22 @@ class _AttendanceApprovalTabState extends ConsumerState<AttendanceApprovalTab>
   void dispose() {
     _tabController.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadEmployees() async {
+    try {
+      final api = ref.read(apiServiceProvider);
+      final users = await api.getUsers(includeInactive: true);
+      users.sort(
+        (a, b) => a.fullName.toLowerCase().compareTo(b.fullName.toLowerCase()),
+      );
+      if (!mounted) return;
+      setState(() {
+        _employees = users;
+      });
+    } catch (_) {
+      // Keep UI usable even if employee list fails to load temporarily
+    }
   }
 
   Future<void> _loadAttendance() async {
@@ -50,6 +100,9 @@ class _AttendanceApprovalTabState extends ConsumerState<AttendanceApprovalTab>
         _startDate,
         _endDate,
         status: _statusFilter,
+        userId: _selectedUserId,
+        sortBy: _sortBy,
+        sortDir: _sortDir,
       );
       setState(() {
         _attendances = data;
@@ -63,6 +116,15 @@ class _AttendanceApprovalTabState extends ConsumerState<AttendanceApprovalTab>
     }
   }
 
+  void _resetFilters() {
+    setState(() {
+      _statusFilter = null;
+      _selectedUserId = null;
+      _sortOption = 'date_desc';
+    });
+    _loadAttendance();
+  }
+
   void _exportPdf() async {
     final api = ref.read(apiServiceProvider);
     final token = await api.getToken();
@@ -70,6 +132,9 @@ class _AttendanceApprovalTabState extends ConsumerState<AttendanceApprovalTab>
       _startDate,
       _endDate,
       status: _statusFilter,
+      userId: _selectedUserId,
+      sortBy: _sortBy,
+      sortDir: _sortDir,
       token: token,
     );
 
@@ -77,8 +142,10 @@ class _AttendanceApprovalTabState extends ConsumerState<AttendanceApprovalTab>
       await launchUrl(Uri.parse(url));
     } else {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Nie można otworzyć linku eksportu')),
+        AppToast.show(
+          context,
+          'Nie można otworzyć linku eksportu',
+          type: ToastType.error,
         );
       }
     }
@@ -88,19 +155,16 @@ class _AttendanceApprovalTabState extends ConsumerState<AttendanceApprovalTab>
     try {
       await ref.read(apiServiceProvider).confirmAttendance(id);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Obecność potwierdzona'),
-            backgroundColor: Colors.green,
-          ),
+        AppToast.show(
+          context,
+          'Obecność potwierdzona',
+          type: ToastType.success,
         );
         await _loadAttendance();
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Błąd: $e')));
+        AppToast.show(context, 'Błąd: $e', type: ToastType.error);
       }
     }
   }
@@ -109,19 +173,16 @@ class _AttendanceApprovalTabState extends ConsumerState<AttendanceApprovalTab>
     try {
       await ref.read(apiServiceProvider).rejectAttendance(id);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Obecność odrzucona'),
-            backgroundColor: Colors.orange,
-          ),
+        AppToast.show(
+          context,
+          'Obecność odrzucona',
+          type: ToastType.warning,
         );
         await _loadAttendance();
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Błąd: $e')));
+        AppToast.show(context, 'Błąd: $e', type: ToastType.error);
       }
     }
   }
@@ -224,10 +285,10 @@ class _AttendanceApprovalTabState extends ConsumerState<AttendanceApprovalTab>
                         FilledButton(
                           onPressed: () {
                             if (selectedUserId == null) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Wybierz pracownika'),
-                                ),
+                              AppToast.show(
+                                context,
+                                'Wybierz pracownika',
+                                type: ToastType.warning,
                               );
                               return;
                             }
@@ -249,9 +310,7 @@ class _AttendanceApprovalTabState extends ConsumerState<AttendanceApprovalTab>
     } catch (e) {
       setState(() => _isLoading = false);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Błąd: $e')));
+        AppToast.show(context, 'Błąd: $e', type: ToastType.error);
       }
     }
   }
@@ -276,22 +335,20 @@ class _AttendanceApprovalTabState extends ConsumerState<AttendanceApprovalTab>
           );
       setState(() => _isLoading = false);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('✓ Obecność zarejestrowana'),
-            backgroundColor: Colors.green,
-          ),
+        AppToast.show(
+          context,
+          'Obecność zarejestrowana',
+          type: ToastType.success,
         );
       }
       _loadAttendance();
     } catch (e) {
       setState(() => _isLoading = false);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Błąd zapisu: $e'),
-            backgroundColor: Colors.red,
-          ),
+        AppToast.show(
+          context,
+          'Błąd zapisu: $e',
+          type: ToastType.error,
         );
       }
     }
@@ -357,126 +414,262 @@ class _AttendanceApprovalTabState extends ConsumerState<AttendanceApprovalTab>
                   Container(
                     padding: const EdgeInsets.all(16),
                     color: Theme.of(context).colorScheme.surfaceContainerLow,
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Zakres dat',
-                                style: GoogleFonts.outfit(
-                                  fontWeight: FontWeight.bold,
-                                ),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 12,
+                          crossAxisAlignment: WrapCrossAlignment.end,
+                          children: [
+                            // Date Range
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(
+                                minWidth: 260,
+                                maxWidth: 340,
                               ),
-                              const SizedBox(height: 8),
-                              Row(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Expanded(
-                                    child: OutlinedButton.icon(
-                                      icon: const Icon(
-                                        Icons.calendar_today,
-                                        size: 16,
-                                      ),
-                                      label: Text(
-                                        '${_startDate.day}/${_startDate.month}/${_startDate.year}',
-                                      ),
-                                      onPressed: () async {
-                                        final date = await showDatePicker(
-                                          context: context,
-                                          initialDate: _startDate,
-                                          firstDate: DateTime(2020),
-                                          lastDate: DateTime.now(),
-                                        );
-                                        if (date != null) {
-                                          setState(() => _startDate = date);
-                                          _loadAttendance();
-                                        }
-                                      },
+                                  Text(
+                                    'Zakres dat',
+                                    style: GoogleFonts.outfit(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
                                     ),
                                   ),
-                                  const Padding(
-                                    padding: EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                    ),
-                                    child: Text('-'),
-                                  ),
-                                  Expanded(
-                                    child: OutlinedButton.icon(
-                                      icon: const Icon(
-                                        Icons.calendar_today,
-                                        size: 16,
-                                      ),
-                                      label: Text(
-                                        '${_endDate.day}/${_endDate.month}/${_endDate.year}',
-                                      ),
-                                      onPressed: () async {
-                                        final date = await showDatePicker(
-                                          context: context,
-                                          initialDate: _endDate,
-                                          firstDate: _startDate,
-                                          lastDate: DateTime.now().add(
-                                            const Duration(days: 365),
+                                  const SizedBox(height: 6),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: OutlinedButton.icon(
+                                          icon: const Icon(
+                                            Icons.calendar_today,
+                                            size: 16,
                                           ),
-                                        );
-                                        if (date != null) {
-                                          setState(() => _endDate = date);
-                                          _loadAttendance();
-                                        }
-                                      },
+                                          label: Text(
+                                            DateFormat('dd.MM.yyyy').format(_startDate),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                          onPressed: () async {
+                                            final date = await showDatePicker(
+                                              context: context,
+                                              initialDate: _startDate,
+                                              firstDate: DateTime(2020),
+                                              lastDate: DateTime.now(),
+                                            );
+                                            if (date != null) {
+                                              setState(() => _startDate = date);
+                                              _loadAttendance();
+                                            }
+                                          },
+                                        ),
+                                      ),
+                                      const Padding(
+                                        padding: EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                        ),
+                                        child: Text('–'),
+                                      ),
+                                      Expanded(
+                                        child: OutlinedButton.icon(
+                                          icon: const Icon(
+                                            Icons.calendar_today,
+                                            size: 16,
+                                          ),
+                                          label: Text(
+                                            DateFormat('dd.MM.yyyy').format(_endDate),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                          onPressed: () async {
+                                            final date = await showDatePicker(
+                                              context: context,
+                                              initialDate: _endDate,
+                                              firstDate: _startDate,
+                                              lastDate: DateTime.now().add(
+                                                const Duration(days: 365),
+                                              ),
+                                            );
+                                            if (date != null) {
+                                              setState(() => _endDate = date);
+                                              _loadAttendance();
+                                            }
+                                          },
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                            // Status filter
+                            SizedBox(
+                              width: 180,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Status',
+                                    style: GoogleFonts.outfit(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
                                     ),
                                   ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Status',
-                                style: GoogleFonts.outfit(
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              DropdownButtonFormField<String?>(
-                                value: _statusFilter,
-                                decoration: const InputDecoration(
-                                  border: OutlineInputBorder(),
-                                  contentPadding: EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 8,
-                                  ),
-                                ),
-                                items: const [
-                                  DropdownMenuItem(
-                                    value: null,
-                                    child: Text('Wszystkie'),
-                                  ),
-                                  DropdownMenuItem(
-                                    value: 'PENDING',
-                                    child: Text('Oczekujące'),
-                                  ),
-                                  DropdownMenuItem(
-                                    value: 'CONFIRMED',
-                                    child: Text('Potwierdzone'),
-                                  ),
-                                  DropdownMenuItem(
-                                    value: 'REJECTED',
-                                    child: Text('Odrzucone'),
+                                  const SizedBox(height: 6),
+                                  DropdownButtonFormField<String?>(
+                                    value: _statusFilter,
+                                    decoration: const InputDecoration(
+                                      border: OutlineInputBorder(),
+                                      isDense: true,
+                                      contentPadding: EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 10,
+                                      ),
+                                    ),
+                                    items: const [
+                                      DropdownMenuItem(
+                                        value: null,
+                                        child: Text('Wszystkie'),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: 'PENDING',
+                                        child: Text('Oczekujące'),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: 'CONFIRMED',
+                                        child: Text('Potwierdzone'),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: 'REJECTED',
+                                        child: Text('Odrzucone'),
+                                      ),
+                                    ],
+                                    onChanged: (value) {
+                                      setState(() => _statusFilter = value);
+                                      _loadAttendance();
+                                    },
                                   ),
                                 ],
-                                onChanged: (value) {
-                                  setState(() => _statusFilter = value);
-                                  _loadAttendance();
-                                },
                               ),
-                            ],
-                          ),
+                            ),
+                            // Employee filter
+                            SizedBox(
+                              width: 240,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Pracownik',
+                                    style: GoogleFonts.outfit(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  DropdownButtonFormField<String?>(
+                                    value:
+                                        _employees.any(
+                                              (u) => u.id == _selectedUserId,
+                                            )
+                                            ? _selectedUserId
+                                            : null,
+                                    isExpanded: true,
+                                    decoration: const InputDecoration(
+                                      border: OutlineInputBorder(),
+                                      isDense: true,
+                                      contentPadding: EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 10,
+                                      ),
+                                    ),
+                                    items: [
+                                      const DropdownMenuItem<String?>(
+                                        value: null,
+                                        child: Text('Wszyscy pracownicy'),
+                                      ),
+                                      ..._employees.map(
+                                        (u) => DropdownMenuItem<String?>(
+                                          value: u.id,
+                                          child: Text(
+                                            u.isActive
+                                                ? u.fullName
+                                                : '${u.fullName} (nieaktywny)',
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                    onChanged: (value) {
+                                      setState(() => _selectedUserId = value);
+                                      _loadAttendance();
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                            // Sort dropdown
+                            SizedBox(
+                              width: 210,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Sortowanie',
+                                    style: GoogleFonts.outfit(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  DropdownButtonFormField<String>(
+                                    value: _sortOption,
+                                    isExpanded: true,
+                                    decoration: const InputDecoration(
+                                      border: OutlineInputBorder(),
+                                      isDense: true,
+                                      contentPadding: EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 10,
+                                      ),
+                                    ),
+                                    items: const [
+                                      DropdownMenuItem(
+                                        value: 'date_desc',
+                                        child: Text('Data (najnowsze)'),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: 'date_asc',
+                                        child: Text('Data (najstarsze)'),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: 'employee_asc',
+                                        child: Text('Pracownik (A–Z)'),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: 'employee_desc',
+                                        child: Text('Pracownik (Z–A)'),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: 'status_asc',
+                                        child: Text('Status (A–Z)'),
+                                      ),
+                                    ],
+                                    onChanged: (value) {
+                                      if (value == null) return;
+                                      setState(() => _sortOption = value);
+                                      _loadAttendance();
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (_selectedUserId != null || _statusFilter != null)
+                              TextButton.icon(
+                                onPressed: _resetFilters,
+                                icon: const Icon(Icons.filter_alt_off, size: 18),
+                                label: const Text('Resetuj filtry'),
+                              ),
+                          ],
                         ),
                       ],
                     ),

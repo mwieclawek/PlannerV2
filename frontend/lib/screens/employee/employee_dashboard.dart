@@ -26,9 +26,97 @@ class EmployeeDashboard extends ConsumerStatefulWidget {
   ConsumerState<EmployeeDashboard> createState() => _EmployeeDashboardState();
 }
 
-class _EmployeeDashboardState extends ConsumerState<EmployeeDashboard> {
+class _EmployeeDashboardState extends ConsumerState<EmployeeDashboard>
+    with SingleTickerProviderStateMixin {
   DateTime _selectedWeekStart = _getMonday(DateTime.now());
   int _selectedIndex = 0;
+  final GlobalKey<AvailabilityGridState> _availabilityGridKey =
+      GlobalKey<AvailabilityGridState>();
+  late final TabController _availabilitySubTabController;
+  int _availabilitySubTabIndex = 0;
+  bool _isGuardingSubTab = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _availabilitySubTabController = TabController(length: 2, vsync: this);
+    _availabilitySubTabController.addListener(_onAvailabilitySubTabChanged);
+  }
+
+  @override
+  void dispose() {
+    _availabilitySubTabController.removeListener(_onAvailabilitySubTabChanged);
+    _availabilitySubTabController.dispose();
+    super.dispose();
+  }
+
+  void _onAvailabilitySubTabChanged() async {
+    if (_isGuardingSubTab || _availabilitySubTabController.indexIsChanging) {
+      return;
+    }
+    final nextIdx = _availabilitySubTabController.index;
+    if (nextIdx == _availabilitySubTabIndex) return;
+
+    if (_availabilitySubTabIndex == 0 &&
+        nextIdx == 1 &&
+        ref.read(hasUnsavedAvailabilityChangesProvider)) {
+      _isGuardingSubTab = true;
+      _availabilitySubTabController.index = 0;
+      final canProceed = await _confirmLeaveUnsavedAvailability();
+      if (mounted && canProceed) {
+        _availabilitySubTabIndex = 1;
+        _availabilitySubTabController.animateTo(1);
+      }
+      _isGuardingSubTab = false;
+      return;
+    }
+    _availabilitySubTabIndex = nextIdx;
+  }
+
+  /// Returns true if navigation can proceed (saved or discarded), false if cancelled.
+  Future<bool> _confirmLeaveUnsavedAvailability() async {
+    if (!ref.read(hasUnsavedAvailabilityChangesProvider)) return true;
+
+    final action = await showDialog<String>(
+      context: context,
+      builder:
+          (ctx) => AlertDialog(
+            title: const Text('Niezapisana dyspozycyjność'),
+            content: const Text(
+              'Masz niezapisane zmiany w dyspozycyjności. Co chcesz zrobić?',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, 'cancel'),
+                child: const Text('Anuluj'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, 'discard'),
+                style: TextButton.styleFrom(
+                  foregroundColor: Theme.of(ctx).colorScheme.error,
+                ),
+                child: const Text('Odrzuć zmiany'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, 'save'),
+                child: const Text('Zapisz i przejdź'),
+              ),
+            ],
+          ),
+    );
+
+    if (action == 'discard') {
+      _availabilityGridKey.currentState?.discardAllDrafts();
+      ref.read(hasUnsavedAvailabilityChangesProvider.notifier).state = false;
+      return true;
+    }
+    if (action == 'save') {
+      final saved =
+          await _availabilityGridKey.currentState?.saveAllDrafts() ?? false;
+      return saved;
+    }
+    return false;
+  }
 
   static DateTime _getMonday(DateTime date) {
     return date.subtract(Duration(days: date.weekday - 1));
@@ -866,130 +954,138 @@ class _EmployeeDashboardState extends ConsumerState<EmployeeDashboard> {
           }
 
           // Availability Tab (_selectedIndex == 1)
-          return DefaultTabController(
-            length: 2,
-            child: Column(
-              children: [
-                const TabBar(
-                  tabs: [
-                    Tab(text: 'Dyspozycja'),
-                    Tab(text: 'Wnioski urlopowe'),
-                  ],
-                ),
-                Expanded(
-                  child: TabBarView(
-                    children: [
-                      // Sub-tab 0: Dyspozycja
-                      Column(
-                        children: [
-                          // Week Selector
-                          Container(
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                              color:
-                                  Theme.of(
-                                    context,
-                                  ).colorScheme.secondaryContainer,
-                              border: Border(
-                                bottom: BorderSide(
-                                  color:
-                                      Theme.of(
-                                        context,
-                                      ).colorScheme.outlineVariant,
-                                ),
+          return Column(
+            children: [
+              TabBar(
+                controller: _availabilitySubTabController,
+                tabs: const [
+                  Tab(text: 'Dyspozycja'),
+                  Tab(text: 'Wnioski urlopowe'),
+                ],
+              ),
+              Expanded(
+                child: TabBarView(
+                  controller: _availabilitySubTabController,
+                  children: [
+                    // Sub-tab 0: Dyspozycja
+                    Column(
+                      children: [
+                        // Week Selector
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color:
+                                Theme.of(
+                                  context,
+                                ).colorScheme.secondaryContainer,
+                            border: Border(
+                              bottom: BorderSide(
+                                color:
+                                    Theme.of(
+                                      context,
+                                    ).colorScheme.outlineVariant,
                               ),
                             ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                IconButton(
-                                  icon: const Icon(Icons.chevron_left),
-                                  onPressed: _previousWeek,
-                                ),
-                                Text(
-                                  '${DateFormat('d MMM', 'pl_PL').format(_selectedWeekStart)} - ${DateFormat('d MMM yyyy', 'pl_PL').format(_selectedWeekEnd)}',
-                                  style: GoogleFonts.inter(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.chevron_right),
-                                  onPressed: _nextWeek,
-                                ),
-                              ],
-                            ),
                           ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              IconButton(
+                                icon: const Icon(Icons.chevron_left),
+                                onPressed: _previousWeek,
+                              ),
+                              Text(
+                                '${DateFormat('d MMM', 'pl_PL').format(_selectedWeekStart)} - ${DateFormat('d MMM yyyy', 'pl_PL').format(_selectedWeekEnd)}',
+                                style: GoogleFonts.inter(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.chevron_right),
+                                onPressed: _nextWeek,
+                              ),
+                            ],
+                          ),
+                        ),
 
-                          // Availability Grid
-                          Expanded(
-                            child: shiftsAsync.when(
-                              data: (shifts) {
-                                if (shifts.isEmpty) {
-                                  return Center(
-                                    child: Column(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: [
-                                        Icon(
-                                          Icons.info_outline,
-                                          size: 64,
-                                          color: Colors.grey.shade400,
+                        // Availability Grid
+                        Expanded(
+                          child: shiftsAsync.when(
+                            data: (shifts) {
+                              if (shifts.isEmpty) {
+                                return Center(
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(
+                                        Icons.info_outline,
+                                        size: 64,
+                                        color: Colors.grey.shade400,
+                                      ),
+                                      const SizedBox(height: 16),
+                                      Text(
+                                        'Brak zdefiniowanych zmian',
+                                        style: GoogleFonts.inter(
+                                          fontSize: 16,
+                                          color: Colors.grey.shade600,
                                         ),
-                                        const SizedBox(height: 16),
-                                        Text(
-                                          'Brak zdefiniowanych zmian',
-                                          style: GoogleFonts.inter(
-                                            fontSize: 16,
-                                            color: Colors.grey.shade600,
-                                          ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        'Skontaktuj się z menadżerem',
+                                        style: GoogleFonts.inter(
+                                          fontSize: 14,
+                                          color: Colors.grey.shade500,
                                         ),
-                                        const SizedBox(height: 8),
-                                        Text(
-                                          'Skontaktuj się z menadżerem',
-                                          style: GoogleFonts.inter(
-                                            fontSize: 14,
-                                            color: Colors.grey.shade500,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                }
-
-                                return AvailabilityGrid(
-                                  weekStart: _selectedWeekStart,
-                                  shifts: shifts,
+                                      ),
+                                    ],
+                                  ),
                                 );
-                              },
-                              loading:
-                                  () => const Center(
-                                    child: CircularProgressIndicator(),
-                                  ),
-                              error:
-                                  (error, stack) =>
-                                      Center(child: Text('Błąd: $error')),
-                            ),
-                          ),
-                        ],
-                      ),
+                              }
 
-                      // Sub-tab 1: Wnioski urlopowe
-                      const LeaveRequestsTab(),
-                    ],
-                  ),
+                              return AvailabilityGrid(
+                                key: _availabilityGridKey,
+                                weekStart: _selectedWeekStart,
+                                shifts: shifts,
+                              );
+                            },
+                            loading:
+                                () => const Center(
+                                  child: CircularProgressIndicator(),
+                                ),
+                            error:
+                                (error, stack) =>
+                                    Center(child: Text('Błąd: $error')),
+                          ),
+                        ),
+                      ],
+                    ),
+
+                    // Sub-tab 1: Wnioski urlopowe
+                    const LeaveRequestsTab(),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, stack) => Center(child: Text('Błąd: $error')),
       ),
       selectedIndex: _selectedIndex,
-      onDestinationSelected: (index) {
+      onDestinationSelected: (index) async {
+        if (index == _selectedIndex) return;
+        if (_selectedIndex == 1 &&
+            ref.read(hasUnsavedAvailabilityChangesProvider)) {
+          final canProceed = await _confirmLeaveUnsavedAvailability();
+          if (!canProceed || !mounted) return;
+        }
         setState(() {
           _selectedIndex = index;
+          if (index == 1) {
+            _availabilitySubTabIndex = _availabilitySubTabController.index;
+          }
         });
       },
       destinations: [

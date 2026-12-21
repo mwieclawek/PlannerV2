@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:dio/dio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -5,6 +6,8 @@ import '../models/models.dart';
 import '../utils/api_error_handler.dart';
 
 class ApiService {
+  static const String cachedUserKey = 'cached_user_json';
+
   final String baseUrl;
   final Dio _dio;
   String? _memoryAccessToken;
@@ -93,6 +96,7 @@ class ApiService {
               final prefs = await SharedPreferences.getInstance();
               await prefs.remove('access_token');
               await prefs.remove('refresh_token');
+              await prefs.remove(cachedUserKey);
             } catch (e) {
               debugPrint('Error removing token: $e');
             }
@@ -141,6 +145,7 @@ class ApiService {
     } else {
       await prefs.remove('access_token');
       await prefs.remove('refresh_token');
+      await prefs.remove(cachedUserKey);
     }
     return token;
   }
@@ -188,6 +193,76 @@ class ApiService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('access_token');
     await prefs.remove('refresh_token');
+    await prefs.remove(cachedUserKey);
+  }
+
+  Future<void> saveCachedUser(User user) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final rememberMe = prefs.getBool('remember_me') ?? true;
+      if (rememberMe) {
+        await prefs.setString(cachedUserKey, jsonEncode(user.toJson()));
+      } else {
+        await prefs.remove(cachedUserKey);
+      }
+    } catch (e) {
+      debugPrint('Error saving cached user: $e');
+    }
+  }
+
+  Future<User?> getCachedUser() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(cachedUserKey);
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        return User.fromJson(decoded);
+      }
+      if (decoded is Map) {
+        return User.fromJson(Map<String, dynamic>.from(decoded));
+      }
+      return null;
+    } catch (e) {
+      debugPrint('Error reading cached user: $e');
+      return null;
+    }
+  }
+
+  Future<void> clearCachedUser() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(cachedUserKey);
+    } catch (e) {
+      debugPrint('Error clearing cached user: $e');
+    }
+  }
+
+  static Future<({bool hasToken, User? cachedUser})> loadInitialSession() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('access_token');
+      final hasToken = token != null && token.isNotEmpty;
+      if (!hasToken) {
+        return (hasToken: false, cachedUser: null);
+      }
+      final raw = prefs.getString(cachedUserKey);
+      if (raw == null || raw.isEmpty) {
+        return (hasToken: true, cachedUser: null);
+      }
+      final decoded = jsonDecode(raw);
+      final userMap =
+          decoded is Map<String, dynamic>
+              ? decoded
+              : (decoded is Map ? Map<String, dynamic>.from(decoded) : null);
+      if (userMap == null) {
+        return (hasToken: true, cachedUser: null);
+      }
+      return (hasToken: true, cachedUser: User.fromJson(userMap));
+    } catch (e) {
+      debugPrint('Error loading initial session: $e');
+      return (hasToken: false, cachedUser: null);
+    }
   }
 
   Future<void> changePassword(String oldPassword, String newPassword) async {
@@ -785,11 +860,17 @@ class ApiService {
     DateTime startDate,
     DateTime endDate, {
     String? status,
+    String? userId,
+    String? sortBy,
+    String? sortDir,
   }) async {
-    final params = {
+    final params = <String, dynamic>{
       'start_date': startDate.toIso8601String().split('T')[0],
       'end_date': endDate.toIso8601String().split('T')[0],
-      if (status != null) 'status': status,
+      if (status != null && status.isNotEmpty) 'status': status,
+      if (userId != null && userId.isNotEmpty) 'user_id': userId,
+      if (sortBy != null && sortBy.isNotEmpty) 'sort_by': sortBy,
+      if (sortDir != null && sortDir.isNotEmpty) 'sort_dir': sortDir,
     };
     final response = await _dio.get(
       '/manager/attendance',
@@ -807,17 +888,29 @@ class ApiService {
     DateTime startDate,
     DateTime endDate, {
     String? status,
+    String? userId,
+    String? sortBy,
+    String? sortDir,
     String? token,
   }) {
     final start = startDate.toIso8601String().split('T')[0];
     final end = endDate.toIso8601String().split('T')[0];
     String url =
         '$baseUrl/manager/attendance/export?start_date=$start&end_date=$end';
-    if (status != null) {
-      url += '&status=$status';
+    if (status != null && status.isNotEmpty) {
+      url += '&status=${Uri.encodeQueryComponent(status)}';
     }
-    if (token != null) {
-      url += '&token=$token';
+    if (userId != null && userId.isNotEmpty) {
+      url += '&user_id=${Uri.encodeQueryComponent(userId)}';
+    }
+    if (sortBy != null && sortBy.isNotEmpty) {
+      url += '&sort_by=${Uri.encodeQueryComponent(sortBy)}';
+    }
+    if (sortDir != null && sortDir.isNotEmpty) {
+      url += '&sort_dir=${Uri.encodeQueryComponent(sortDir)}';
+    }
+    if (token != null && token.isNotEmpty) {
+      url += '&token=${Uri.encodeQueryComponent(token)}';
     }
     return url;
   }
