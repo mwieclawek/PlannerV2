@@ -3,11 +3,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from contextlib import asynccontextmanager
 from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
+import asyncio
 import logging
 from logging.handlers import RotatingFileHandler
 import os
+import sys
 import time
 import jwt
 from dotenv import load_dotenv
@@ -43,7 +44,34 @@ configure_noise_levels()
 logger = logging.getLogger(__name__)
 
 # ── Rate Limiter ───────────────────────────────────────────────────────────────
-limiter = Limiter(key_func=get_remote_address)
+def get_client_ip(request: Request) -> str:
+    real_ip = request.headers.get("X-Real-IP")
+    if real_ip and real_ip.strip():
+        return real_ip.strip()
+    forwarded_for = request.headers.get("X-Forwarded-For")
+    if forwarded_for and forwarded_for.strip():
+        first_ip = forwarded_for.split(",", 1)[0].strip()
+        if first_ip:
+            return first_ip
+    return request.client.host if request.client else "127.0.0.1"
+
+
+limiter = Limiter(key_func=get_client_ip)
+
+
+async def _auto_availability_reminders_loop():
+    from sqlmodel import Session
+    from .database import engine
+    from .services.availability_reminder_service import run_auto_availability_reminders_once
+
+    while True:
+        try:
+            with Session(engine) as session:
+                run_auto_availability_reminders_once(session)
+        except Exception:
+            logger.exception("Error while running automatic availability reminders")
+        await asyncio.sleep(900)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -66,14 +94,36 @@ async def lifespan(app: FastAPI):
             "Generate one with: python -c \"from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())\""
         )
 
+    reminder_task = None
+    should_run_reminders = (
+        os.getenv("TESTING", "").strip().lower() != "true"
+        and "pytest" not in sys.modules
+        and os.getenv("ENABLE_AUTO_REMINDERS", "true").strip().lower() == "true"
+    )
+    if should_run_reminders:
+        reminder_task = asyncio.create_task(_auto_availability_reminders_loop())
+
     logger.info("Application startup complete.")
     yield
+    if reminder_task is not None:
+        reminder_task.cancel()
+        try:
+            await reminder_task
+        except asyncio.CancelledError:
+            pass
     from .database import engine
     engine.dispose()
     logger.info("Application shutdown.")
 
 
-app = FastAPI(title="Planner V2", lifespan=lifespan)
+_is_prod = os.getenv("APP_ENV", "").strip().lower() in ("prod", "production")
+app = FastAPI(
+    title="Planner V2",
+    lifespan=lifespan,
+    docs_url=None if _is_prod else "/docs",
+    redoc_url=None if _is_prod else "/redoc",
+    openapi_url=None if _is_prod else "/openapi.json",
+)
 
 # ── Rate Limiting ──────────────────────────────────────────────────────────────
 app.state.limiter = limiter
@@ -128,7 +178,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-from .routers import auth, manager, employee, scheduler, health, bug_report, notifications, kitchen, pos, admin, sysadmin
+from .routers import auth, manager, employee, scheduler, health, bug_report, notifications, admin, sysadmin
 app.include_router(auth.router)
 app.include_router(manager.router)
 app.include_router(employee.router)
@@ -136,8 +186,10 @@ app.include_router(scheduler.router)
 app.include_router(health.router)
 app.include_router(bug_report.router)
 app.include_router(notifications.router)
-app.include_router(kitchen.router)
-app.include_router(pos.router)
+if os.getenv("ENABLE_POS_MODULE", "false").strip().lower() == "true":
+    from .routers import kitchen, pos
+    app.include_router(kitchen.router)
+    app.include_router(pos.router)
 app.include_router(admin.router)
 app.include_router(admin.router, prefix="/api")
 app.include_router(sysadmin.router)

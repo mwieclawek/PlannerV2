@@ -1,19 +1,20 @@
 from datetime import datetime, date as date_type
+import re
 from typing import List, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 from ..models import RoleSystem
-from .base import _validate_password_strength
+from .base import _EMAIL_RE, _validate_password_strength
 
 
 # --- Auth ---
 class LoginRequest(BaseModel):
-    """Login request supporting both email and username+tenant_slug."""
-    username: str  # Can be email or username
+    """Login request using email + password."""
+    username: str  # Email address
     password: str
-    tenant_slug: Optional[str] = None  # Required when logging in with username (not email)
+    tenant_slug: Optional[str] = None
 
 
 class Token(BaseModel):
@@ -31,7 +32,7 @@ class UserBase(BaseModel):
     username: str
     full_name: str
     role_system: RoleSystem
-    email: Optional[str] = None  # Optional for contact
+    email: Optional[str] = None
     target_hours_per_month: Optional[int] = None
     target_shifts_per_month: Optional[int] = None
     hourly_rate: Optional[float] = None
@@ -39,17 +40,34 @@ class UserBase(BaseModel):
 
 
 class UserCreate(UserBase):
+    username: Optional[str] = None
+    email: str
     password: str
     manager_pin: Optional[str] = None
 
-    @field_validator('username')
+    @field_validator('username', mode='before')
     @classmethod
-    def username_must_be_valid(cls, v: str) -> str:
-        if not v or len(v) < 3:
+    def username_must_be_valid(cls, v):
+        if v is None:
+            return None
+        v_str = str(v).strip()
+        if not v_str:
+            return None
+        if len(v_str) < 3:
             raise ValueError('Username must be at least 3 characters')
-        if ' ' in v:
+        if ' ' in v_str:
             raise ValueError('Username cannot contain spaces')
-        return v.lower()  # Normalize to lowercase
+        return v_str.lower()
+
+    @field_validator('email', mode='before')
+    @classmethod
+    def email_must_be_valid(cls, v):
+        if v is None:
+            raise ValueError('Adres e-mail jest wymagany')
+        v_str = str(v).strip().lower()
+        if not v_str or not re.match(_EMAIL_RE, v_str):
+            raise ValueError('Nieprawidłowy format adresu e-mail')
+        return v_str
 
     @field_validator('password')
     @classmethod
@@ -72,12 +90,36 @@ class UserUpdate(BaseModel):
     hourly_rate: Optional[float] = None
     is_active: Optional[bool] = None
 
+    @field_validator('email', mode='before')
+    @classmethod
+    def validate_email_if_provided(cls, v):
+        if v is None:
+            raise ValueError('Adres e-mail jest wymagany')
+        v_str = str(v).strip().lower()
+        if not v_str:
+            raise ValueError('Adres e-mail jest wymagany')
+        if not re.match(_EMAIL_RE, v_str):
+            raise ValueError('Nieprawidłowy format adresu e-mail')
+        return v_str
+
     model_config = ConfigDict(from_attributes=True)
 
 
 class UserProfileUpdate(BaseModel):
     email: Optional[str] = None
     full_name: Optional[str] = None
+
+    @field_validator('email', mode='before')
+    @classmethod
+    def validate_email_if_provided(cls, v):
+        if v is None:
+            raise ValueError('Adres e-mail jest wymagany')
+        v_str = str(v).strip().lower()
+        if not v_str:
+            raise ValueError('Adres e-mail jest wymagany')
+        if not re.match(_EMAIL_RE, v_str):
+            raise ValueError('Nieprawidłowy format adresu e-mail')
+        return v_str
 
 
 class NextShiftInfo(BaseModel):

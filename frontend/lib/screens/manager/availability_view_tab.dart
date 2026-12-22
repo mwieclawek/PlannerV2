@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import '../../providers/providers.dart';
 import '../../models/models.dart';
+import '../../utils/app_toast.dart';
 
 class AvailabilityViewTab extends ConsumerStatefulWidget {
   const AvailabilityViewTab({super.key});
@@ -16,6 +17,8 @@ class _AvailabilityViewTabState extends ConsumerState<AvailabilityViewTab> {
   DateTime _selectedWeekStart = _getMonday(DateTime.now());
   List<TeamAvailability>? _availabilities;
   List<ShiftDefinition>? _shifts;
+  Map<String, dynamic>? _submissionStatus;
+  bool _isSendingReminders = false;
   bool _isLoading = true;
   String? _error;
 
@@ -39,12 +42,22 @@ class _AvailabilityViewTabState extends ConsumerState<AvailabilityViewTab> {
 
     try {
       final api = ref.read(apiServiceProvider);
-      final availabilities = await api.getTeamAvailability(_selectedWeekStart, _selectedWeekEnd);
-      final shifts = await api.getShifts();
-      
+      final results = await Future.wait([
+        api.getTeamAvailability(_selectedWeekStart, _selectedWeekEnd),
+        api.getShifts(),
+        api
+            .getAvailabilitySubmissionStatus(
+              _selectedWeekStart,
+              _selectedWeekEnd,
+            )
+            .catchError((_) => <String, dynamic>{}),
+      ]);
+
       setState(() {
-        _availabilities = availabilities;
-        _shifts = shifts;
+        _availabilities = results[0] as List<TeamAvailability>;
+        _shifts = results[1] as List<ShiftDefinition>;
+        final rawStatus = results[2] as Map<String, dynamic>;
+        _submissionStatus = rawStatus.isEmpty ? null : rawStatus;
         _isLoading = false;
       });
     } catch (e) {
@@ -53,6 +66,160 @@ class _AvailabilityViewTabState extends ConsumerState<AvailabilityViewTab> {
         _isLoading = false;
       });
     }
+  }
+
+  Future<void> _sendRemindersToMissing() async {
+    setState(() => _isSendingReminders = true);
+    try {
+      final api = ref.read(apiServiceProvider);
+      final res = await api.sendAvailabilityReminders(
+        _selectedWeekStart,
+        _selectedWeekEnd,
+      );
+      final sentCount = res['sent_count'] ?? 0;
+      if (mounted) {
+        AppToast.show(
+          context,
+          'Wysłano przypomnienie do $sentCount pracownik(ów).',
+          type: ToastType.success,
+        );
+      }
+      await _loadData();
+    } catch (e) {
+      if (mounted) {
+        AppToast.show(
+          context,
+          'Błąd wysyłki przypomnienia: $e',
+          type: ToastType.error,
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isSendingReminders = false);
+      }
+    }
+  }
+
+  Widget _buildSubmissionStatusPanel() {
+    final status = _submissionStatus;
+    if (status == null) return const SizedBox.shrink();
+
+    final submittedCount = (status['submitted_count'] as num?)?.toInt() ?? 0;
+    final totalEmployees = (status['total_employees'] as num?)?.toInt() ?? 0;
+    final missingList =
+        (status['missing'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+    final missingCount = missingList.length;
+    final deadlineEnabled = status['deadline_enabled'] == true;
+    final isPastDeadline = status['is_past_deadline'] == true;
+    final rawDeadline = status['deadline_at'] as String?;
+
+    String? deadlineText;
+    if (deadlineEnabled && rawDeadline != null) {
+      final parsed = DateTime.tryParse(rawDeadline);
+      if (parsed != null) {
+        final local = parsed.toLocal();
+        deadlineText =
+            'Termin: ${DateFormat('EEEE dd.MM, HH:mm', 'pl_PL').format(local)}';
+      }
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      child: Card(
+        elevation: 0,
+        color: missingCount == 0
+            ? Colors.green.shade50
+            : (isPastDeadline ? Colors.red.shade50 : Colors.amber.shade50),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(
+            color: missingCount == 0
+                ? Colors.green.shade200
+                : (isPastDeadline
+                    ? Colors.red.shade200
+                    : Colors.amber.shade300),
+          ),
+        ),
+        child: ExpansionTile(
+          tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+          childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+          leading: Icon(
+            missingCount == 0
+                ? Icons.check_circle_outline
+                : (isPastDeadline
+                    ? Icons.warning_amber_rounded
+                    : Icons.schedule_outlined),
+            color: missingCount == 0
+                ? Colors.green.shade700
+                : (isPastDeadline
+                    ? Colors.red.shade700
+                    : Colors.amber.shade800),
+          ),
+          title: Text(
+            'Status dyspozycyjności: $submittedCount / $totalEmployees złożonych',
+            style: GoogleFonts.inter(fontWeight: FontWeight.w600, fontSize: 14),
+          ),
+          subtitle: deadlineText != null
+              ? Text(
+                  isPastDeadline ? '$deadlineText (po terminie)' : deadlineText,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: isPastDeadline
+                        ? Colors.red.shade700
+                        : Colors.grey.shade700,
+                  ),
+                )
+              : null,
+          children: [
+            if (missingCount == 0)
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: Text('Wszyscy pracownicy złożyli dyspozycyjność.'),
+              )
+            else ...[
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: missingList.map((m) {
+                    return Chip(
+                      label: Text(
+                        m['full_name']?.toString() ?? 'Pracownik',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      visualDensity: VisualDensity.compact,
+                    );
+                  }).toList(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.icon(
+                  onPressed:
+                      _isSendingReminders ? null : _sendRemindersToMissing,
+                  icon: _isSendingReminders
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(
+                          Icons.notifications_active_outlined,
+                          size: 18,
+                        ),
+                  label: Text('Przypomnij spóźnialskim ($missingCount)'),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 
   void _previousWeek() {
@@ -108,6 +275,9 @@ class _AvailabilityViewTabState extends ConsumerState<AvailabilityViewTab> {
             ],
           ),
         ),
+
+        // Submission status panel
+        if (!_isLoading && _error == null) _buildSubmissionStatusPanel(),
 
         // Content
         Expanded(

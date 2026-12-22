@@ -59,6 +59,7 @@ class User(SQLModel, table=True):
     hourly_rate: Optional[float] = Field(default=None, sa_column=Column(Float, nullable=True))
     manager_pin: Optional[str] = Field(default=None)
     is_active: bool = Field(default=True)
+    token_version: int = Field(default=0, sa_column_kwargs={"server_default": "0"})
     # Global system-owner flag (cross-tenant). NOT the same as RoleSystem.ADMIN/MANAGER,
     # which are scoped to a single restaurant. Never settable through tenant-level endpoints.
     is_superadmin: bool = Field(default=False, sa_column_kwargs={"server_default": sa_false()})

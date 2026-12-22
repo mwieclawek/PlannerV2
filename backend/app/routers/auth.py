@@ -5,6 +5,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlmodel import Session, select
 from datetime import timedelta
 from ..database import get_session
@@ -16,7 +17,7 @@ from ..auth_utils import (
 )
 from ..schemas import Token, UserCreate, UserResponse, UserPasswordChange, UserProfileUpdate
 from ..services.log_service import log_event
-from ..main import limiter
+from ..main import limiter, get_client_ip
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 logger = logging.getLogger(__name__)
@@ -66,46 +67,21 @@ def login_for_access_token(
 ):
     # Rate limit applied via state.limiter in main.py by the caller.
     login_input = form_data.username.strip().lower()
-    
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
 
-    if _is_email(login_input):
-        # Email login - globally unique, no tenant slug needed
-        user = session.exec(select(User).where(User.email == login_input)).first()
-    else:
-        # Username login
-        tenant_slug = request.headers.get("X-Tenant-Slug", "").strip().lower()
-        if tenant_slug:
-            tenant = session.exec(select(RestaurantConfig).where(RestaurantConfig.slug == tenant_slug, RestaurantConfig.is_active == True)).first()
-            if not tenant:
-                logger.warning(f"[AUTH ANOMALY] Nieudana próba logowania dla '{login_input}' (IP: {client_ip}): lokal o kodzie '{tenant_slug}' nie istnieje.")
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Restaurant not found",
-                )
-            user = session.exec(select(User).where(User.username == login_input, User.tenant_id == tenant.id)).first()
-        else:
-            # Backward-compatibility fallback when slug is not provided:
-            # 1. Check default restaurant
-            default_rest = session.exec(select(RestaurantConfig).where(RestaurantConfig.slug == "default", RestaurantConfig.is_active == True)).first()
-            user = None
-            if default_rest:
-                user = session.exec(select(User).where(User.username == login_input, User.tenant_id == default_rest.id)).first()
+    if not _is_email(login_input):
+        logger.warning(f"[AUTH ANOMALY] Nieudane logowanie (nieprawidłowy format email) '{login_input}' z IP {client_ip}.")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect email or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
-            # 2. If not found in default, check if username exists uniquely across the DB
-            if not user:
-                matching_users = session.exec(select(User).where(User.username == login_input)).all()
-                if len(matching_users) == 1:
-                    user = matching_users[0]
-                elif len(matching_users) > 1:
-                    logger.warning(f"[AUTH ANOMALY] Niejednoznaczna nazwa użytkownika '{login_input}' z IP {client_ip} bez podania kodu lokalu.")
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="Username exists in multiple restaurants. Please provide restaurant code (X-Tenant-Slug) or use email.",
-                    )
+    # Email login only - globally unique, case-insensitive
+    user = session.exec(select(User).where(func.lower(User.email) == login_input)).first()
 
     if not user or not verify_password(form_data.password, user.password_hash):
-        logger.warning(f"[AUTH ANOMALY] Nieudane logowanie dla identyfikatora '{login_input}' z IP {client_ip}: nieprawidłowy login lub hasło.")
+        logger.warning(f"[AUTH ANOMALY] Nieudane logowanie dla identyfikatora '{login_input}' z IP {client_ip}: nieprawidłowy email lub hasło.")
         log_event(
             "AUTH",
             "Nieudana próba logowania (błędny login lub hasło)",
@@ -116,7 +92,7 @@ def login_for_access_token(
         )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username or password",
+            detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -126,7 +102,6 @@ def login_for_access_token(
         is_admin_user = (
             user.is_superadmin
             or user.role_system == RoleSystem.ADMIN
-            or (user.username and user.username.lower() == "mateusz")
         )
         if not is_admin_user:
             logger.warning(f"[AUTH ANOMALY] Zablokowane logowanie dla '{user.username}' (id={user.id}) z IP {client_ip}: aktywny tryb serwisowy.")
@@ -160,19 +135,23 @@ def login_for_access_token(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Account is deactivated. Contact your manager.",
         )
-        
+
+    token_payload = {
+        "sub": user.username,
+        "tenant_id": str(user.tenant_id) if user.tenant_id else None,
+        "tv": int(user.token_version or 0),
+    }
     access_token = create_access_token(
-        data={"sub": user.username, "tenant_id": str(user.tenant_id) if user.tenant_id else None},
+        data=token_payload,
         expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES),
     )
-    refresh_token = create_refresh_token(data={"sub": user.username, "tenant_id": str(user.tenant_id) if user.tenant_id else None})
+    refresh_token = create_refresh_token(data=token_payload)
     
-    login_type = "email" if _is_email(login_input) else "username"
-    logger.info(f"[AUTH] Udane logowanie użytkownika '{user.username}' (id={user.id}, rola={user.role_system.value}) metodą {login_type} [tenant:{user.tenant_id}] (IP: {client_ip}).")
+    logger.info(f"[AUTH] Udane logowanie użytkownika '{user.username}' (id={user.id}, rola={user.role_system.value}) metodą email [tenant:{user.tenant_id}] (IP: {client_ip}).")
     log_event(
         "AUTH",
         "Zalogowano do systemu",
-        {"metoda": login_type, "ip": client_ip},
+        {"metoda": "email", "ip": client_ip},
         actor=user,
         tenant_id=user.tenant_id,
     )
@@ -184,7 +163,7 @@ def login_for_access_token(
 
 
 @router.post("/refresh", response_model=Token)
-@limiter.limit("5/minute")
+@limiter.limit("20/minute")
 def refresh_access_token(
     request: Request,
     session: Session = Depends(get_session),
@@ -213,10 +192,17 @@ def refresh_access_token(
 
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="Invalid or inactive user")
+    if int(payload.get("tv", 0)) != int(user.token_version or 0):
+        raise HTTPException(status_code=401, detail="Token revoked")
     ensure_tenant_active(user)
 
-    new_access = create_access_token(data={"sub": user.username, "tenant_id": str(user.tenant_id) if user.tenant_id else None})
-    new_refresh = create_refresh_token(data={"sub": user.username, "tenant_id": str(user.tenant_id) if user.tenant_id else None})
+    token_payload = {
+        "sub": user.username,
+        "tenant_id": str(user.tenant_id) if user.tenant_id else None,
+        "tv": int(user.token_version or 0),
+    }
+    new_access = create_access_token(data=token_payload)
+    new_refresh = create_refresh_token(data=token_payload)
     return {"access_token": new_access, "refresh_token": new_refresh, "token_type": "bearer"}
 
 
@@ -279,14 +265,15 @@ def update_users_me(
     data = profile_data.model_dump(exclude_unset=True)
     if "email" in data:
         new_email = data["email"].strip().lower() if data["email"] and data["email"].strip() else None
-        if new_email:
-            if not _is_email(new_email):
-                raise HTTPException(status_code=400, detail="Nieprawidłowy format adresu email")
-            existing = session.exec(
-                select(User).where(User.email == new_email, User.id != current_user.id)
-            ).first()
-            if existing:
-                raise HTTPException(status_code=400, detail="Ten adres email jest już przypisany do innego konta")
+        if not new_email:
+            raise HTTPException(status_code=400, detail="Adres e-mail jest wymagany")
+        if not _is_email(new_email):
+            raise HTTPException(status_code=400, detail="Nieprawidłowy format adresu email")
+        existing = session.exec(
+            select(User).where(func.lower(User.email) == new_email, User.id != current_user.id)
+        ).first()
+        if existing:
+            raise HTTPException(status_code=400, detail="Ten adres e-mail jest już przypisany do innego konta")
         current_user.email = new_email
 
     if "full_name" in data and data["full_name"] and data["full_name"].strip():
@@ -318,8 +305,10 @@ def change_password(
         raise HTTPException(status_code=400, detail="Incorrect old password")
 
     current_user.password_hash = get_password_hash(password_data.new_password)
+    current_user.token_version = int(current_user.token_version or 0) + 1
     session.add(current_user)
     session.commit()
+    session.refresh(current_user)
     logger.info(f"[AUTH] Pomyślna zmiana hasła dla użytkownika '{current_user.username}' (id={current_user.id}) [tenant:{current_user.tenant_id}].")
     log_event(
         "AUTH",
@@ -329,4 +318,17 @@ def change_password(
         tenant_id=current_user.tenant_id,
     )
 
-    return {"status": "password_changed"}
+    token_payload = {
+        "sub": current_user.username,
+        "tenant_id": str(current_user.tenant_id) if current_user.tenant_id else None,
+        "tv": int(current_user.token_version or 0),
+    }
+    return {
+        "status": "password_changed",
+        "access_token": create_access_token(
+            data=token_payload,
+            expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES),
+        ),
+        "refresh_token": create_refresh_token(data=token_payload),
+        "token_type": "bearer",
+    }

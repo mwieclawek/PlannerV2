@@ -48,6 +48,8 @@ firebase*.json
 test-results/
 .pytest_cache/
 *.log
+logs/
+backend/logs/
 test_output*.txt
 coverage.xml
 *.xml

@@ -33,6 +33,20 @@ class EmployeeService:
         return self.session.exec(statement).all()
 
     def update_availability(self, user_id: UUID, updates: List[AvailabilityUpdate]):
+        from fastapi import HTTPException
+        shift_ids = {up.shift_def_id for up in updates}
+        if shift_ids:
+            valid_shift_ids = set(
+                self.session.exec(
+                    select(ShiftDefinition.id).where(
+                        ShiftDefinition.id.in_(shift_ids),
+                        ShiftDefinition.tenant_id == self.tenant_id,
+                    )
+                ).all()
+            )
+            if valid_shift_ids != shift_ids:
+                raise HTTPException(status_code=404, detail="Shift definition not found")
+
         for up in updates:
             existing = self.session.exec(select(Availability).where(
                 Availability.user_id == user_id,

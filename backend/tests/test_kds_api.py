@@ -1,5 +1,11 @@
+import os
 import pytest
 from uuid import uuid4
+
+pytestmark = pytest.mark.skipif(
+    os.getenv("ENABLE_POS_MODULE", "false").strip().lower() != "true",
+    reason="POS module disabled by default",
+)
 from fastapi.testclient import TestClient
 from sqlmodel import Session, SQLModel
 

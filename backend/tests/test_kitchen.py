@@ -1,7 +1,13 @@
 """Tests for the POS & Kitchen Orders module."""
+import os
 import pytest
 from httpx import AsyncClient
 from sqlmodel import Session
+
+pytestmark = pytest.mark.skipif(
+    os.getenv("ENABLE_POS_MODULE", "false").strip().lower() != "true",
+    reason="POS module disabled by default",
+)
 
 # ── 1. Tables ──────────────────────────────────────────────────────────────────
 

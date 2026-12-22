@@ -223,7 +223,7 @@ async def test_manager_update_user_cannot_set_superadmin_or_tenant(client: Async
 async def test_manager_create_user_ignores_privileged_fields(client: AsyncClient, session, two_tenants):
     t = two_tenants
     r = await client.post("/manager/users", headers=t["mgr_h"], json={
-        "username": "newbie", "password": "Passw0rdX", "full_name": "New Bie", "role_system": "EMPLOYEE",
+        "username": "newbie", "email": "newbie@test.pl", "password": "Passw0rdX", "full_name": "New Bie", "role_system": "EMPLOYEE",
         "is_superadmin": True, "tenant_id": t["tenant_b"].id, "restaurant_id": t["tenant_b"].id})
     assert r.status_code == 200
     user = session.exec(select(User).where(User.username == "newbie")).first()

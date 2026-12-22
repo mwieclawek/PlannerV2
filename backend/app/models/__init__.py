@@ -27,6 +27,7 @@ from .scheduling import (
     ShiftGiveaway,
     LeaveStatus,
     LeaveRequest,
+    AvailabilityReminderLog,
 )
 from .operations import (
     AttendanceStatus,
@@ -99,6 +100,7 @@ __all__ = [
     "ShiftGiveaway",
     "LeaveStatus",
     "LeaveRequest",
+    "AvailabilityReminderLog",
     # Operations (attendance, payroll/closeout, checklists, HACCP, announcements)
     "AttendanceStatus",
     "Attendance",

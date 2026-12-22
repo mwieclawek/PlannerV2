@@ -127,7 +127,7 @@ class _AttendanceApprovalTabState extends ConsumerState<AttendanceApprovalTab>
 
   void _exportPdf() async {
     final api = ref.read(apiServiceProvider);
-    final token = await api.getToken();
+    final ticket = await api.createExportTicket();
     final url = api.getAttendanceExportUrl(
       _startDate,
       _endDate,
@@ -135,7 +135,7 @@ class _AttendanceApprovalTabState extends ConsumerState<AttendanceApprovalTab>
       userId: _selectedUserId,
       sortBy: _sortBy,
       sortDir: _sortDir,
-      token: token,
+      ticket: ticket,
     );
 
     if (await canLaunchUrl(Uri.parse(url))) {

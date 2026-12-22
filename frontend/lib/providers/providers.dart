@@ -167,7 +167,6 @@ class AuthNotifier extends StateNotifier<AsyncValue<User?>> {
       _pushService.initialize();
     } catch (e) {
       if (_isAuthFailure(e)) {
-        await _pushService.unregisterOnLogout();
         await _api.logout();
         if (mounted) {
           state = const AsyncValue.data(null);
@@ -178,52 +177,62 @@ class AuthNotifier extends StateNotifier<AsyncValue<User?>> {
   }
 
   Future<void> _checkAuth() async {
-    state = const AsyncValue.loading();
+    if (mounted) {
+      state = const AsyncValue.loading();
+    }
     try {
       final isLoggedIn = await _api.isLoggedIn();
       if (isLoggedIn) {
         try {
           final user = await _api.getCurrentUser();
           await _api.saveCachedUser(user);
-          state = AsyncValue.data(user);
+          if (mounted) {
+            state = AsyncValue.data(user);
+          }
           _pushService.initialize();
         } catch (e) {
           if (_isAuthFailure(e)) {
-            await _pushService.unregisterOnLogout();
             await _api.logout();
-            state = const AsyncValue.data(null);
+            if (mounted) {
+              state = const AsyncValue.data(null);
+            }
           } else {
             final cached = await _api.getCachedUser();
             if (cached != null) {
-              state = AsyncValue.data(cached);
+              if (mounted) {
+                state = AsyncValue.data(cached);
+              }
             } else {
-              await _pushService.unregisterOnLogout();
               await _api.logout();
-              state = const AsyncValue.data(null);
+              if (mounted) {
+                state = const AsyncValue.data(null);
+              }
             }
           }
         }
       } else {
         await _api.clearCachedUser();
-        state = const AsyncValue.data(null);
+        if (mounted) {
+          state = const AsyncValue.data(null);
+        }
       }
     } catch (e) {
-      state = const AsyncValue.data(null);
+      if (mounted) {
+        state = const AsyncValue.data(null);
+      }
     }
   }
 
   Future<void> login(
-    String username,
+    String email,
     String password, {
-    String? tenantSlug,
     bool rememberMe = true,
   }) async {
     state = const AsyncValue.loading();
     try {
       await _api.login(
-        username,
+        email,
         password,
-        tenantSlug: tenantSlug,
         rememberMe: rememberMe,
       );
       final user = await _api.getCurrentUser();
@@ -276,7 +285,9 @@ class AuthNotifier extends StateNotifier<AsyncValue<User?>> {
   Future<void> logout() async {
     await _pushService.unregisterOnLogout();
     await _api.logout();
-    state = const AsyncValue.data(null);
+    if (mounted) {
+      state = const AsyncValue.data(null);
+    }
   }
 }
 
@@ -305,6 +316,13 @@ final posEnabledProvider = FutureProvider<bool>((ref) async {
     return false;
   }
 });
+
+// Employee restaurant configuration (deadline, feature flags, etc.)
+final employeeRestaurantConfigProvider =
+    FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
+      final api = ref.watch(apiServiceProvider);
+      return api.getEmployeeRestaurantConfig();
+    });
 
 // Tip Pool enabled flag (works for both Manager and Employee)
 final tipPoolEnabledProvider = FutureProvider.autoDispose<bool>((ref) async {

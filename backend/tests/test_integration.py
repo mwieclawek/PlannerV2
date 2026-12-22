@@ -24,6 +24,7 @@ def make_user(session: Session, role: RoleSystem = RoleSystem.EMPLOYEE, password
     username = unique("user")
     user = User(
         username=username,
+        email=f"{username}@test.pl",
         full_name=f"Test {role.value.capitalize()}",
         password_hash=get_password_hash(password),
         role_system=role,
@@ -81,8 +82,10 @@ async def test_full_workflow(client, session: Session, manager_token_headers):
 
     # ── Step 3: Manager creates employee ──────────────────────────────────────
     emp_username = unique("emp")
+    emp_email = f"{emp_username}@test.pl"
     r = await client.post("/manager/users", headers=mgr_headers, json={
         "username": emp_username,
+        "email": emp_email,
         "password": "EmpPass123",
         "full_name": "Integration Employee",
         "role_system": "EMPLOYEE",
@@ -101,7 +104,7 @@ async def test_full_workflow(client, session: Session, manager_token_headers):
 
     # ── Step 5: Employee logs in and sets availability ─────────────────────────
     login_r = await client.post("/auth/token", data={
-        "username": emp_username, "password": "EmpPass123"
+        "username": emp_email, "password": "EmpPass123"
     })
     assert login_r.status_code == 200
     emp_token = login_r.json()["access_token"]
@@ -147,8 +150,10 @@ async def test_full_workflow(client, session: Session, manager_token_headers):
 @pytest.mark.asyncio
 async def test_register_endpoint_disabled(client):
     """Registration endpoint must always return 403 (accounts created by manager only)."""
+    u = unique("u")
     r = await client.post("/auth/register", json={
-        "username": unique("u"),
+        "username": u,
+        "email": f"{u}@test.pl",
         "password": "TestPass123",
         "full_name": "Bob",
         "role_system": "EMPLOYEE",
@@ -172,7 +177,7 @@ async def test_login_refresh_token_flow(client, session: Session):
 
     # Login
     r = await client.post("/auth/token", data={
-        "username": user.username, "password": "TestPass123"
+        "username": user.email, "password": "TestPass123"
     })
     assert r.status_code == 200
     body = r.json()
@@ -206,7 +211,7 @@ async def test_deactivated_user_cannot_login(client, session: Session):
     session.commit()
 
     r = await client.post("/auth/token", data={
-        "username": user.username, "password": "TestPass123"
+        "username": user.email, "password": "TestPass123"
     }, headers={"X-Forwarded-For": "127.0.0.99"})
     assert r.status_code == 403
 

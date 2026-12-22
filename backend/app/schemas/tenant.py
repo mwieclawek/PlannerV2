@@ -51,6 +51,22 @@ class ConfigUpdate(BaseModel):
     require_checklists: Optional[bool] = None
     enable_tip_pool: Optional[bool] = None
     enable_daily_closeout: Optional[bool] = None
+    availability_deadline_enabled: Optional[bool] = None
+    availability_deadline_day: Optional[int] = Field(default=None, ge=0, le=6)
+    availability_deadline_time: Optional[str] = None
+    availability_auto_reminder_enabled: Optional[bool] = None
+    availability_reminder_hours_before: Optional[int] = Field(default=None, ge=1, le=168)
+
+    @field_validator('availability_deadline_time')
+    @classmethod
+    def validate_deadline_time(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return v
+        import re
+        v_s = v.strip()
+        if not re.match(r'^([01]\d|2[0-3]):[0-5]\d$', v_s):
+            raise ValueError('availability_deadline_time must be in HH:MM format')
+        return v_s
 
 
 class ConfigResponse(ConfigBase):
@@ -61,6 +77,11 @@ class ConfigResponse(ConfigBase):
     require_checklists: bool = True
     enable_tip_pool: bool = True
     enable_daily_closeout: bool = True
+    availability_deadline_enabled: bool = False
+    availability_deadline_day: int = 2
+    availability_deadline_time: str = "20:00"
+    availability_auto_reminder_enabled: bool = False
+    availability_reminder_hours_before: int = 24
     tenant_id: Optional[int] = None
 
     @model_validator(mode='before')
@@ -86,6 +107,11 @@ class ConfigResponse(ConfigBase):
                     "require_checklists": getattr(data, "require_checklists", True),
                     "enable_tip_pool": getattr(data, "enable_tip_pool", True),
                     "enable_daily_closeout": getattr(data, "enable_daily_closeout", True),
+                    "availability_deadline_enabled": getattr(data, "availability_deadline_enabled", False),
+                    "availability_deadline_day": getattr(data, "availability_deadline_day", 2),
+                    "availability_deadline_time": getattr(data, "availability_deadline_time", "20:00"),
+                    "availability_auto_reminder_enabled": getattr(data, "availability_auto_reminder_enabled", False),
+                    "availability_reminder_hours_before": getattr(data, "availability_reminder_hours_before", 24),
                     "tenant_id": getattr(data, "tenant_id", getattr(data, "id", None)),
                 }
         return data

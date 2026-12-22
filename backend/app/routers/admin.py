@@ -11,7 +11,7 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 
 
 def get_admin_user(current_user: User = Depends(get_current_user)) -> User:
-    is_admin = current_user.role_system in (RoleSystem.ADMIN, RoleSystem.MANAGER) or (current_user.username and current_user.username.lower() == "mateusz")
+    is_admin = current_user.is_superadmin or current_user.role_system in (RoleSystem.ADMIN, RoleSystem.MANAGER)
     if not is_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

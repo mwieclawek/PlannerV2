@@ -16,25 +16,33 @@ class LoginScreen extends ConsumerStatefulWidget {
 }
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
-  final _tenantSlugController = TextEditingController();
-  final _usernameController = TextEditingController();
+  final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _isLoading = false;
   bool _rememberMe = true;
 
+  static final RegExp _emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+
   @override
   void dispose() {
-    _tenantSlugController.dispose();
-    _usernameController.dispose();
+    _emailController.dispose();
     _passwordController.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
-    if (_usernameController.text.isEmpty || _passwordController.text.isEmpty) {
+    final email = _emailController.text.trim().toLowerCase();
+    final password = _passwordController.text;
+    if (email.isEmpty || password.isEmpty) {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('Wypełnij wszystkie pola')));
+      return;
+    }
+    if (!_emailRegex.hasMatch(email)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Podaj poprawny adres e-mail')),
+      );
       return;
     }
 
@@ -44,11 +52,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       await ref
           .read(authProvider.notifier)
           .login(
-            _usernameController.text, 
-            _passwordController.text,
-            tenantSlug: _tenantSlugController.text.trim().isNotEmpty 
-                ? _tenantSlugController.text.trim() 
-                : null,
+            email,
+            password,
             rememberMe: _rememberMe,
           );
       TextInput.finishAutofillContext();
@@ -150,42 +155,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               TextField(
-                                controller: _tenantSlugController,
+                                controller: _emailController,
                                 decoration: InputDecoration(
-                                  labelText: 'Kod restauracji',
-                                  prefixIcon: const Icon(Icons.restaurant),
-                                  helperText: 'Wymagane przy logowaniu loginem',
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                ),
-                                keyboardType: TextInputType.text,
-                                textInputAction: TextInputAction.next,
-                                inputFormatters: [
-                                  FilteringTextInputFormatter.allow(RegExp(r'[a-z0-9-]')),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Przy logowaniu emailem kod restauracji nie jest wymagany',
-                                style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
-                              ),
-                              const SizedBox(height: 16),
-                              TextField(
-                                controller: _usernameController,
-                                decoration: InputDecoration(
-                                  labelText: 'Login lub Email',
-                                  prefixIcon: const Icon(Icons.person_outline),
+                                  labelText: 'Email',
+                                  prefixIcon: const Icon(Icons.email_outlined),
                                   border: OutlineInputBorder(
                                     borderRadius: BorderRadius.circular(12),
                                   ),
                                 ),
                                 keyboardType: TextInputType.emailAddress,
                                 textInputAction: TextInputAction.next,
-                                autofillHints: const [
-                                  AutofillHints.username,
-                                  AutofillHints.email,
-                                ],
+                                autofillHints: const [AutofillHints.email],
                               ),
                               const SizedBox(height: 16),
                               TextField(

@@ -19,11 +19,11 @@ class FakeApiService implements ApiService {
 
   @override
   Future<void> createUser({
-    required String username,
+    String? username,
     required String password,
     required String fullName,
     required String roleSystem,
-    String? email,
+    required String email,
     int? targetHoursPerMonth,
     int? targetShiftsPerMonth,
     double? hourlyRate,
@@ -32,7 +32,7 @@ class FakeApiService implements ApiService {
     await Future.delayed(const Duration(milliseconds: 10));
     _users.add(TeamMember(
       id: 'new_id',
-      username: username,
+      username: username ?? email.split('@').first,
       email: email,
       fullName: fullName,
       roleSystem: roleSystem,
@@ -89,9 +89,9 @@ void main() {
     expect(find.text('Dodaj pracownika'), findsOneWidget);
 
     // Fill form
-    await tester.enterText(find.widgetWithText(TextFormField, 'Login *'), 'newuser');
     await tester.enterText(find.widgetWithText(TextFormField, 'Hasło *'), 'Password123');
     await tester.enterText(find.widgetWithText(TextFormField, 'Pełna nazwa *'), 'Test User');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Email *'), 'newuser@test.pl');
 
     // Submit
     await tester.tap(find.text('Dodaj'));
@@ -103,6 +103,6 @@ void main() {
     // Verify user was added to fake api
     final users = await fakeApi.getUsers();
     expect(users.length, 1);
-    expect(users.first.username, 'newuser');
+    expect(users.first.email, 'newuser@test.pl');
   });
 }

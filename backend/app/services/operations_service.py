@@ -517,6 +517,14 @@ class OperationsService:
         }
 
     def export_monthly_payroll_csv(self, year: int, month: int) -> BytesIO:
+        def _sanitize_csv_cell(val):
+            if isinstance(val, str) and (
+                val[:1] in ("=", "+", "-", "@", "\t", "\r")
+                or val.lstrip()[:1] in ("=", "+", "-", "@", "\t", "\r")
+            ):
+                return f"'{val}"
+            return val
+
         summary = self.get_monthly_payroll(year, month)
         str_io = StringIO()
         writer = csv.writer(str_io, delimiter=";")
@@ -532,25 +540,31 @@ class OperationsService:
         ])
         for item in summary["items"]:
             writer.writerow([
-                item["user_name"],
-                f"{item['hourly_rate']:.2f}",
-                f"{item['confirmed_hours']:.2f}",
-                f"{item['pending_hours']:.2f}",
-                item["shifts_count"],
-                f"{item['base_pay']:.2f}",
-                f"{item['allocated_tips']:.2f}",
-                f"{item['total_pay']:.2f}",
+                _sanitize_csv_cell(c)
+                for c in [
+                    item["user_name"],
+                    f"{item['hourly_rate']:.2f}",
+                    f"{item['confirmed_hours']:.2f}",
+                    f"{item['pending_hours']:.2f}",
+                    item["shifts_count"],
+                    f"{item['base_pay']:.2f}",
+                    f"{item['allocated_tips']:.2f}",
+                    f"{item['total_pay']:.2f}",
+                ]
             ])
         writer.writerow([])
         writer.writerow([
-            "RAZEM",
-            "",
-            f"{summary['total_confirmed_hours']:.2f}",
-            f"{summary['total_pending_hours']:.2f}",
-            "",
-            f"{summary['total_base_pay']:.2f}",
-            f"{summary['total_tips']:.2f}",
-            f"{summary['total_payroll']:.2f}",
+            _sanitize_csv_cell(c)
+            for c in [
+                "RAZEM",
+                "",
+                f"{summary['total_confirmed_hours']:.2f}",
+                f"{summary['total_pending_hours']:.2f}",
+                "",
+                f"{summary['total_base_pay']:.2f}",
+                f"{summary['total_tips']:.2f}",
+                f"{summary['total_payroll']:.2f}",
+            ]
         ])
         buffer = BytesIO(str_io.getvalue().encode("utf-8-sig"))
         buffer.seek(0)
@@ -1101,22 +1115,23 @@ class OperationsService:
         logs = self.get_haccp_logs(start_date=start_date, end_date=end_date)
         config = self.session.get(RestaurantConfig, self.tenant_id)
         venue_name = config.name if config else "Lokal Gastronomiczny"
+        font_regular, font_bold = register_polish_pdf_fonts()
 
         buffer = BytesIO()
         p = canvas.Canvas(buffer, pagesize=A4)
         width, height = A4
         y = height - 50
 
-        p.setFont("Helvetica-Bold", 15)
+        p.setFont(font_bold, 15)
         p.drawString(40, y, f"Karta Kontroli HACCP (Sanepid) - {venue_name}")
         y -= 20
-        p.setFont("Helvetica", 10)
+        p.setFont(font_regular, 10)
         p.drawString(40, y, f"Okres raportu: {start_date.isoformat()} do {end_date.isoformat()}")
         y -= 25
 
-        p.setFont("Helvetica-Bold", 9)
+        p.setFont(font_bold, 9)
         p.drawString(40, y, "Data / Czas")
-        p.drawString(135, y, "Urzadzenie / Obszar")
+        p.drawString(135, y, "Urządzenie / Obszar")
         p.drawString(260, y, "Norma")
         p.drawString(320, y, "Pomiar")
         p.drawString(375, y, "Status")
@@ -1124,12 +1139,12 @@ class OperationsService:
         p.line(40, y - 5, 555, y - 5)
         y -= 18
 
-        p.setFont("Helvetica", 8)
+        p.setFont(font_regular, 8)
         for l in logs:
             if y < 65:
                 p.showPage()
                 y = height - 50
-                p.setFont("Helvetica", 8)
+                p.setFont(font_regular, 8)
 
             dt_str = l["created_at"].strftime("%Y-%m-%d %H:%M")
             norm_str = (
@@ -1158,9 +1173,9 @@ class OperationsService:
             y -= 14
 
             if l.get("corrective_action"):
-                p.setFont("Helvetica-Oblique", 8)
-                p.drawString(60, y, f"Uwaga korygujaca: {l['corrective_action']}")
-                p.setFont("Helvetica", 8)
+                p.setFont(font_regular, 8)
+                p.drawString(60, y, f"Uwaga korygująca: {l['corrective_action']}")
+                p.setFont(font_regular, 8)
                 y -= 14
 
         p.setFillColor(colors.black)

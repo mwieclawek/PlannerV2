@@ -39,7 +39,9 @@ class TestExportAttendancePdf:
     @pytest.mark.anyio
     async def test_export_pdf_returns_200(self, client, session, manager_with_token, employee):
         _, headers = manager_with_token
-        token = headers["Authorization"].split(" ")[1]
+        ticket_resp = await client.post("/manager/export-ticket", headers=headers)
+        assert ticket_resp.status_code == 200
+        ticket = ticket_resp.json()["ticket"]
 
         # Create attendance data
         session.add(Attendance(
@@ -57,7 +59,7 @@ class TestExportAttendancePdf:
             params={
                 "start_date": "2026-02-01",
                 "end_date": "2026-02-28",
-                "token": token
+                "ticket": ticket
             }
         )
         assert resp.status_code == 200, f"Expected 200, got {resp.status_code}. Content: {resp.text}"
@@ -68,7 +70,7 @@ class TestExportAttendancePdf:
     @pytest.mark.anyio
     async def test_export_pdf_polish_diacritics_filter_and_sort(self, client, session, manager_with_token):
         _, headers = manager_with_token
-        token = headers["Authorization"].split(" ")[1]
+        ticket = (await client.post("/manager/export-ticket", headers=headers)).json()["ticket"]
 
         pl_emp1 = User(
             username=f"pl1_{uuid4().hex[:6]}",
@@ -125,7 +127,7 @@ class TestExportAttendancePdf:
                 "user_id": str(pl_emp1.id),
                 "sort_by": "employee",
                 "sort_dir": "asc",
-                "token": token,
+                "ticket": ticket,
             },
         )
         assert resp.status_code == 200
@@ -141,7 +143,7 @@ class TestExportAttendancePdf:
                 "end_date": "2026-02-28",
                 "sort_by": "status",
                 "sort_dir": "asc",
-                "token": token,
+                "ticket": ticket,
             },
         )
         assert resp_all.status_code == 200
@@ -150,7 +152,7 @@ class TestExportAttendancePdf:
     @pytest.mark.anyio
     async def test_export_pdf_invalid_sort_returns_400(self, client, manager_with_token):
         _, headers = manager_with_token
-        token = headers["Authorization"].split(" ")[1]
+        ticket = (await client.post("/manager/export-ticket", headers=headers)).json()["ticket"]
 
         bad_by = await client.get(
             "/manager/attendance/export",
@@ -158,7 +160,7 @@ class TestExportAttendancePdf:
                 "start_date": "2026-02-01",
                 "end_date": "2026-02-28",
                 "sort_by": "unknown_col",
-                "token": token,
+                "ticket": ticket,
             },
         )
         assert bad_by.status_code == 400
@@ -169,7 +171,7 @@ class TestExportAttendancePdf:
                 "start_date": "2026-02-01",
                 "end_date": "2026-02-28",
                 "sort_dir": "sideways",
-                "token": token,
+                "ticket": ticket,
             },
         )
         assert bad_dir.status_code == 400

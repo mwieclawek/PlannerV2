@@ -88,18 +88,11 @@ def _to_response(
     )
 
 
+from ..utils.username_utils import generate_unique_username
+
+
 def _generate_unique_username(session: Session, tenant_id: int, email: str) -> str:
-    """Derive a username from the e-mail local part, unique within the restaurant."""
-    base = re.sub(r"[^a-z0-9._-]", "", email.split("@", 1)[0].lower())
-    if len(base) < 3:
-        base = f"{base}manager"
-    candidate, suffix = base, 2
-    while session.exec(
-        select(User.id).where(User.tenant_id == tenant_id, User.username == candidate)
-    ).first():
-        candidate = f"{base}{suffix}"
-        suffix += 1
-    return candidate
+    return generate_unique_username(session, tenant_id, email)
 
 
 # ── endpoints ──────────────────────────────────────────────────────────────────
@@ -342,6 +335,7 @@ def reset_user_password(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
         
     user.password_hash = get_password_hash(payload.new_password)
+    user.token_version = int(user.token_version or 0) + 1
     session.add(user)
     session.commit()
     

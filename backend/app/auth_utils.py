@@ -79,6 +79,14 @@ def create_refresh_token(data: dict) -> str:
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
 
+def create_export_ticket(data: dict, expires_seconds: int = 60) -> str:
+    """Create a short-lived JWT scoped strictly to file-export downloads."""
+    to_encode = data.copy()
+    expire = datetime.now(timezone.utc) + timedelta(seconds=expires_seconds)
+    to_encode.update({"exp": expire, "type": "export"})
+    return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+
+
 def decode_token(token: str, expected_type: str) -> dict:
     """Decode and validate a JWT token. Raises HTTPException on failure."""
     credentials_exception = HTTPException(
@@ -97,8 +105,8 @@ def decode_token(token: str, expected_type: str) -> dict:
 
 # ── User resolution ────────────────────────────────────────────────────────────
 
-async def verify_user_token(token: str, session: Session) -> User:
-    payload = decode_token(token, expected_type="access")
+async def verify_user_token(token: str, session: Session, expected_type: str = "access") -> User:
+    payload = decode_token(token, expected_type=expected_type)
     username: str = payload.get("sub")
     tenant_id: Optional[str] = payload.get("tenant_id")
     
@@ -115,6 +123,8 @@ async def verify_user_token(token: str, session: Session) -> User:
         
     user = session.exec(query).first()
     if user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate credentials")
+    if int(payload.get("tv", 0)) != int(getattr(user, "token_version", 0) or 0):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate credentials")
     # A deactivated account must lose access immediately, not only at next login:
     # its (still unexpired) JWT would otherwise keep working.

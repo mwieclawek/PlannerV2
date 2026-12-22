@@ -23,6 +23,7 @@ def get_employee_data():
         "username": username,
         "email": f"{username}@test.com",
         "password": "TestPass123",
+        "email": f"{uuid.uuid4().hex[:8]}@test.pl",
         "full_name": "Test Employee",
         "role_system": "EMPLOYEE"
     }
@@ -99,7 +100,7 @@ class TestAuthentication:
         create_user_in_db(session, manager_data)
 
         response = await client.post("/auth/token", data={
-            "username": manager_data["username"],
+            "username": manager_data["email"],
             "password": manager_data["password"]
         })
         assert response.status_code == 200
@@ -218,7 +219,7 @@ class TestSolverLogic:
 
         # 3.5 Login as employee
         emp_resp = await client.post("/auth/token", data={
-            "username": emp_data["username"],
+            "username": emp_data["email"],
             "password": emp_data["password"]
         })
         assert emp_resp.status_code == 200

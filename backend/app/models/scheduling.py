@@ -4,7 +4,7 @@ from typing import Optional, List
 from uuid import UUID, uuid4
 
 from sqlmodel import SQLModel, Field, Relationship
-from sqlalchemy import Column, Date, ForeignKey, Integer, String
+from sqlalchemy import Column, Date, ForeignKey, Integer, String, UniqueConstraint
 
 from .base import register_tenant_listener
 from .users import User, JobRole, ShiftRoleLink
@@ -146,4 +146,18 @@ class LeaveRequest(SQLModel, table=True):
     )
 
 
-register_tenant_listener(ShiftDefinition, ShiftAuditLog)
+class AvailabilityReminderLog(SQLModel, table=True):
+    __tablename__ = "availability_reminder_log"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "week_start", "reminder_type", name="uq_avail_reminder_tenant_week_type"),
+    )
+
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    tenant_id: int = Field(foreign_key="restaurantconfig.id", index=True)
+    week_start: date_type = Field(sa_column=Column(Date, nullable=False, index=True))
+    reminder_type: str = Field(max_length=16)
+    sent_count: int = Field(default=0)
+    sent_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+register_tenant_listener(ShiftDefinition, ShiftAuditLog, AvailabilityReminderLog)

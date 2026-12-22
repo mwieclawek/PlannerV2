@@ -297,10 +297,21 @@ class _EmployeeDashboardState extends ConsumerState<EmployeeDashboard>
                             onPressed: isSaving
                                 ? null
                                 : () async {
+                                    final newEmail = emailController.text.trim().toLowerCase();
+                                    final emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+                                    if (newEmail.isEmpty || !emailRegex.hasMatch(newEmail)) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(
+                                          content: Text('Podaj poprawny adres e-mail'),
+                                          backgroundColor: Colors.red,
+                                        ),
+                                      );
+                                      return;
+                                    }
                                     setDialogState(() => isSaving = true);
                                     try {
                                       final updated = await api.updateMyProfile(
-                                        email: emailController.text.trim(),
+                                        email: newEmail,
                                       );
                                       ref.invalidate(currentUserProvider);
                                       await ref.read(authProvider.notifier).refreshUser();
@@ -1007,6 +1018,65 @@ class _EmployeeDashboardState extends ConsumerState<EmployeeDashboard>
                               ),
                             ],
                           ),
+                        ),
+
+                        // Deadline banner if enabled in restaurant config
+                        Builder(
+                          builder: (context) {
+                            final configAsync = ref.watch(employeeRestaurantConfigProvider);
+                            return configAsync.maybeWhen(
+                              data: (config) {
+                                if (config['availability_deadline_enabled'] != true) {
+                                  return const SizedBox.shrink();
+                                }
+                                final dlDay = (config['availability_deadline_day'] as num?)?.toInt() ?? 2;
+                                final dlTime = (config['availability_deadline_time'] as String?) ?? '20:00';
+                                final prevMonday = _selectedWeekStart.subtract(const Duration(days: 7));
+                                final dlDate = prevMonday.add(Duration(days: dlDay));
+                                final parts = dlTime.split(':');
+                                final dlHour = int.tryParse(parts.first) ?? 20;
+                                final dlMin = parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0;
+                                final dlDateTime = DateTime(dlDate.year, dlDate.month, dlDate.day, dlHour, dlMin);
+                                final isOverdue = DateTime.now().isAfter(dlDateTime);
+                                final formatted = DateFormat('EEEE dd.MM', 'pl_PL').format(dlDateTime);
+                                return Container(
+                                  width: double.infinity,
+                                  margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                  decoration: BoxDecoration(
+                                    color: isOverdue ? Colors.red.shade50 : Colors.teal.shade50,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: isOverdue ? Colors.red.shade200 : Colors.teal.shade200,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        isOverdue ? Icons.warning_amber_rounded : Icons.schedule_outlined,
+                                        size: 18,
+                                        color: isOverdue ? Colors.red.shade700 : Colors.teal.shade700,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          isOverdue
+                                              ? 'Minął termin złożenia dyspozycyjności: $formatted, godz. $dlTime'
+                                              : 'Termin złożenia dyspozycyjności: $formatted, godz. $dlTime',
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w500,
+                                            color: isOverdue ? Colors.red.shade800 : Colors.teal.shade900,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                              orElse: () => const SizedBox.shrink(),
+                            );
+                          },
                         ),
 
                         // Availability Grid

@@ -36,16 +36,29 @@ class ManagerService:
 
     # --- User Management ---
     def create_user(self, user_in: "UserCreate") -> User:
-        # Check if username exists
-        existing_user = self.session.exec(select(User).where(User.username == user_in.username, User.tenant_id == self.tenant_id)).first()
-        if existing_user:
-            raise HTTPException(status_code=400, detail="Username already exists")
-            
-        # Check if email exists (if provided) - globally unique for email-based login
-        if user_in.email:
-             existing_email = self.session.exec(select(User).where(User.email == user_in.email)).first()
-             if existing_email:
-                 raise HTTPException(status_code=400, detail="Email already registered")
+        from sqlalchemy import func
+        from ..utils.username_utils import generate_unique_username
+
+        email = user_in.email.strip().lower()
+        # Global case-insensitive email uniqueness (email-only login)
+        existing_email = self.session.exec(
+            select(User).where(func.lower(User.email) == email)
+        ).first()
+        if existing_email:
+            raise HTTPException(
+                status_code=400,
+                detail="Ten adres e-mail jest już przypisany do innego konta",
+            )
+
+        if user_in.username:
+            username = user_in.username.strip().lower()
+            existing_user = self.session.exec(
+                select(User).where(User.username == username, User.tenant_id == self.tenant_id)
+            ).first()
+            if existing_user:
+                raise HTTPException(status_code=400, detail="Username already exists")
+        else:
+            username = generate_unique_username(self.session, self.tenant_id, email)
 
         from ..auth_utils import get_password_hash
         hashed_password = get_password_hash(user_in.password)
@@ -53,8 +66,8 @@ class ManagerService:
         
         user = User(
             tenant_id=self.tenant_id,
-            username=user_in.username,
-            email=user_in.email,
+            username=username,
+            email=email,
             password_hash=hashed_password,
             full_name=user_in.full_name,
             role_system=user_in.role_system,
@@ -435,6 +448,27 @@ class ManagerService:
             new_full_name = f"{new_first} {new_last}".strip()
             if new_full_name:
                 data["full_name"] = new_full_name
+
+        if "email" in data:
+            import re
+            from sqlalchemy import func
+            from ..schemas.base import _EMAIL_RE
+
+            raw_email = data["email"]
+            new_email = raw_email.strip().lower() if isinstance(raw_email, str) and raw_email.strip() else None
+            if not new_email:
+                raise HTTPException(status_code=400, detail="Adres e-mail jest wymagany")
+            if not re.match(_EMAIL_RE, new_email):
+                raise HTTPException(status_code=400, detail="Nieprawidłowy format adresu e-mail")
+            existing_email = self.session.exec(
+                select(User).where(func.lower(User.email) == new_email, User.id != user.id)
+            ).first()
+            if existing_email:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Ten adres e-mail jest już przypisany do innego konta",
+                )
+            data["email"] = new_email
 
         # Mass-assignment guard: only these columns may ever be written through this endpoint.
         allowed = {"full_name", "email", "role_system", "target_hours_per_month",

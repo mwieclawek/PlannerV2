@@ -88,6 +88,11 @@ class _RestaurantConfigTabState extends ConsumerState<_RestaurantConfigTab> {
   bool _enableTipPool = true;
   bool _requireChecklists = false;
   bool _enableDailyCloseout = true;
+  bool _availabilityDeadlineEnabled = false;
+  int _availabilityDeadlineDay = 2;
+  String _availabilityDeadlineTime = '20:00';
+  bool _availabilityAutoReminderEnabled = false;
+  int _availabilityReminderHoursBefore = 24;
   bool _isLoginEnabled = true;
 
   @override
@@ -125,6 +130,17 @@ class _RestaurantConfigTabState extends ConsumerState<_RestaurantConfigTab> {
               config['require_attendance_registration'] == true;
           _requireChecklists = config['require_checklists'] == true;
           _enableDailyCloseout = config['enable_daily_closeout'] != false;
+          _availabilityDeadlineEnabled =
+              config['availability_deadline_enabled'] == true;
+          _availabilityDeadlineDay =
+              (config['availability_deadline_day'] as num?)?.toInt() ?? 2;
+          _availabilityDeadlineTime =
+              (config['availability_deadline_time'] as String?) ?? '20:00';
+          _availabilityAutoReminderEnabled =
+              config['availability_auto_reminder_enabled'] == true;
+          _availabilityReminderHoursBefore =
+              (config['availability_reminder_hours_before'] as num?)?.toInt() ??
+              24;
           final rawFrom = config['attendance_required_from'];
           if (rawFrom is String && rawFrom.isNotEmpty) {
             _attendanceRequiredFrom = DateTime.tryParse(rawFrom);
@@ -175,6 +191,11 @@ class _RestaurantConfigTabState extends ConsumerState<_RestaurantConfigTab> {
             enableTipPool: _enableTipPool,
             requireChecklists: _requireChecklists,
             enableDailyCloseout: _enableDailyCloseout,
+            availabilityDeadlineEnabled: _availabilityDeadlineEnabled,
+            availabilityDeadlineDay: _availabilityDeadlineDay,
+            availabilityDeadlineTime: _availabilityDeadlineTime,
+            availabilityAutoReminderEnabled: _availabilityAutoReminderEnabled,
+            availabilityReminderHoursBefore: _availabilityReminderHoursBefore,
           );
       // Refresh providers so UI updates immediately
       ref.invalidate(posEnabledProvider);
@@ -485,6 +506,200 @@ class _RestaurantConfigTabState extends ConsumerState<_RestaurantConfigTab> {
                               ),
                               value: _posEnabled,
                               onChanged: (val) => setState(() => _posEnabled = val),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Card(
+                            color: _availabilityDeadlineEnabled
+                                ? Colors.teal.shade50
+                                : null,
+                            child: Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Column(
+                                children: [
+                                  SwitchListTile(
+                                    title: const Text(
+                                      'Termin składania dyspozycyjności',
+                                    ),
+                                    subtitle: const Text(
+                                      'Ustal termin w tygodniu poprzedzającym grafik',
+                                    ),
+                                    secondary: Icon(
+                                      Icons.event_available_outlined,
+                                      color: _availabilityDeadlineEnabled
+                                          ? Colors.teal.shade700
+                                          : Colors.grey,
+                                    ),
+                                    value: _availabilityDeadlineEnabled,
+                                    onChanged: (val) => setState(
+                                      () => _availabilityDeadlineEnabled = val,
+                                    ),
+                                  ),
+                                  if (_availabilityDeadlineEnabled) ...[
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 16,
+                                        vertical: 8,
+                                      ),
+                                      child: Wrap(
+                                        spacing: 12,
+                                        runSpacing: 12,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        children: [
+                                          SizedBox(
+                                            width: 240,
+                                            child: DropdownButtonFormField<int>(
+                                              value: _availabilityDeadlineDay,
+                                              decoration: const InputDecoration(
+                                                labelText:
+                                                    'Dzień (tydzień wcześniej)',
+                                                border: OutlineInputBorder(),
+                                                isDense: true,
+                                              ),
+                                              items: const [
+                                                DropdownMenuItem(
+                                                  value: 0,
+                                                  child: Text('Poniedziałek'),
+                                                ),
+                                                DropdownMenuItem(
+                                                  value: 1,
+                                                  child: Text('Wtorek'),
+                                                ),
+                                                DropdownMenuItem(
+                                                  value: 2,
+                                                  child: Text('Środa'),
+                                                ),
+                                                DropdownMenuItem(
+                                                  value: 3,
+                                                  child: Text('Czwartek'),
+                                                ),
+                                                DropdownMenuItem(
+                                                  value: 4,
+                                                  child: Text('Piątek'),
+                                                ),
+                                                DropdownMenuItem(
+                                                  value: 5,
+                                                  child: Text('Sobota'),
+                                                ),
+                                                DropdownMenuItem(
+                                                  value: 6,
+                                                  child: Text('Niedziela'),
+                                                ),
+                                              ],
+                                              onChanged: (v) {
+                                                if (v != null) {
+                                                  setState(
+                                                    () =>
+                                                        _availabilityDeadlineDay =
+                                                            v,
+                                                  );
+                                                }
+                                              },
+                                            ),
+                                          ),
+                                          OutlinedButton.icon(
+                                            icon: const Icon(
+                                              Icons.access_time,
+                                              size: 18,
+                                            ),
+                                            label: Text(
+                                              'Godzina: $_availabilityDeadlineTime',
+                                            ),
+                                            onPressed: () async {
+                                              final parts =
+                                                  _availabilityDeadlineTime
+                                                      .split(':');
+                                              final initHour =
+                                                  int.tryParse(parts.first) ??
+                                                  20;
+                                              final initMin =
+                                                  parts.length > 1
+                                                      ? (int.tryParse(
+                                                            parts[1],
+                                                          ) ??
+                                                          0)
+                                                      : 0;
+                                              final picked =
+                                                  await showTimePicker(
+                                                    context: context,
+                                                    initialTime: TimeOfDay(
+                                                      hour: initHour,
+                                                      minute: initMin,
+                                                    ),
+                                                  );
+                                              if (picked != null && mounted) {
+                                                setState(() {
+                                                  _availabilityDeadlineTime =
+                                                      '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
+                                                });
+                                              }
+                                            },
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    SwitchListTile(
+                                      title: const Text(
+                                        'Automatyczne przypomnienie push dla spóźnialskich',
+                                      ),
+                                      subtitle: const Text(
+                                        'Wysyłane jednorazowo przed upływem terminu',
+                                      ),
+                                      value: _availabilityAutoReminderEnabled,
+                                      onChanged: (val) => setState(
+                                        () =>
+                                            _availabilityAutoReminderEnabled =
+                                                val,
+                                      ),
+                                    ),
+                                    if (_availabilityAutoReminderEnabled)
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 16,
+                                          vertical: 4,
+                                        ),
+                                        child: DropdownButtonFormField<int>(
+                                          value:
+                                              _availabilityReminderHoursBefore,
+                                          decoration: const InputDecoration(
+                                            labelText:
+                                                'Wyślij przypomnienie przed terminem',
+                                            border: OutlineInputBorder(),
+                                            isDense: true,
+                                          ),
+                                          items: const [
+                                            DropdownMenuItem(
+                                              value: 6,
+                                              child: Text('6 godz. przed'),
+                                            ),
+                                            DropdownMenuItem(
+                                              value: 12,
+                                              child: Text('12 godz. przed'),
+                                            ),
+                                            DropdownMenuItem(
+                                              value: 24,
+                                              child: Text('24 godz. przed'),
+                                            ),
+                                            DropdownMenuItem(
+                                              value: 48,
+                                              child: Text('48 godz. przed'),
+                                            ),
+                                          ],
+                                          onChanged: (v) {
+                                            if (v != null) {
+                                              setState(
+                                                () =>
+                                                    _availabilityReminderHoursBefore =
+                                                        v,
+                                              );
+                                            }
+                                          },
+                                        ),
+                                      ),
+                                  ],
+                                ],
+                              ),
                             ),
                           ),
                           const SizedBox(height: 24),

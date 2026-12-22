@@ -2,8 +2,9 @@ from typing import List, Optional
 from uuid import UUID
 from datetime import date, datetime, timedelta
 from io import BytesIO
-from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks, Request
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import A4
 from reportlab.lib import colors
@@ -178,6 +179,7 @@ def reset_user_password(
         raise HTTPException(status_code=404, detail="User not found")
         
     user.password_hash = get_password_hash(reset.new_password)
+    user.token_version = int(user.token_version or 0) + 1
     session.add(user)
     session.commit()
     logger.info(f"[AUTH] Reset hasła użytkownika '{user.username}' (id={user.id}) przez managera '{current_user.username}' [tenant:{current_user.tenant_id}].")
@@ -538,22 +540,18 @@ def _query_attendance_records(
 
 @router.get("/attendance/export")
 async def export_attendance_pdf(
+    request: Request,
     start_date: date,
     end_date: date,
     status: Optional[str] = Query(None, description="Filter by status: PENDING, CONFIRMED, REJECTED"),
     user_id: Optional[UUID] = Query(None, description="Filtruj po pracowniku"),
     sort_by: str = Query("date", description="Pole sortowania: date, employee, status"),
     sort_dir: str = Query("desc", description="Kierunek sortowania: asc, desc"),
-    token: Optional[str] = Query(None),
+    ticket: Optional[str] = Query(None),
     session: Session = Depends(get_session)
 ):
     """Export attendance list to PDF (Polish UTF-8 fonts, filtering, sorting)."""
-    if not token:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-
-    user = await verify_user_token(token, session)
-    if user.role_system != RoleSystem.MANAGER:
-        raise HTTPException(status_code=403, detail="Not authorized")
+    user = await _resolve_export_manager(request, ticket, session)
 
     attendances, status_enum, filter_user, sort_by_norm, sort_dir_norm = _query_attendance_records(
         session=session,
@@ -1190,26 +1188,122 @@ def get_operations_service(
 ) -> OperationsService:
     return OperationsService(session, tenant_id)
 
+@router.post("/export-ticket")
+def issue_export_ticket(
+    current_user: User = Depends(get_manager_user),
+):
+    """Issue a short-lived (60s) JWT ticket scoped strictly to export downloads."""
+    from ..auth_utils import create_export_ticket
+
+    ticket = create_export_ticket(
+        data={
+            "sub": current_user.username,
+            "tenant_id": str(current_user.tenant_id) if current_user.tenant_id else None,
+            "tv": int(current_user.token_version or 0),
+        },
+        expires_seconds=60,
+    )
+    return {"ticket": ticket, "expires_in": 60}
+
+
 async def _resolve_export_manager(
     request: Request,
-    token: Optional[str],
+    ticket: Optional[str],
     session: Session,
 ) -> User:
-    """Resolve manager user from either ?token= query param or Authorization: Bearer header."""
-    resolved_token = token
-    if not resolved_token:
+    """Resolve manager user from either ?ticket=<export_ticket> or Authorization: Bearer <access_token>."""
+    if ticket:
+        user = await verify_user_token(ticket, session, expected_type="export")
+    else:
         auth_header = request.headers.get("Authorization", "")
-        if auth_header.lower().startswith("bearer "):
-            resolved_token = auth_header.split(" ", 1)[1].strip()
-    if not resolved_token:
-        raise HTTPException(status_code=401, detail="Not authenticated")
+        if not auth_header.lower().startswith("bearer "):
+            raise HTTPException(status_code=401, detail="Not authenticated")
+        access_token = auth_header.split(" ", 1)[1].strip()
+        if not access_token:
+            raise HTTPException(status_code=401, detail="Not authenticated")
+        user = await verify_user_token(access_token, session, expected_type="access")
 
-    user = await verify_user_token( resolved_token, session)
     if user.role_system not in (RoleSystem.MANAGER, RoleSystem.ADMIN):
         raise HTTPException(status_code=403, detail="Not authorized")
     if user.tenant_id is not None:
         set_current_tenant_id(user.tenant_id)
     return user
+
+
+@router.get("/schedules/export/pdf")
+async def export_schedule_pdf(
+    request: Request,
+    start_date: date,
+    end_date: date,
+    include_drafts: bool = Query(True),
+    ticket: Optional[str] = Query(None),
+    session: Session = Depends(get_session),
+):
+    """Export schedule for date range to print-friendly A4 Landscape PDF."""
+    user = await _resolve_export_manager(request, ticket, session)
+    if start_date > end_date:
+        raise HTTPException(status_code=400, detail="start_date must be <= end_date")
+    if (end_date - start_date).days > 31:
+        raise HTTPException(status_code=400, detail="Zakres dat nie może przekraczać 31 dni")
+
+    from ..services.schedule_pdf_service import generate_schedule_pdf
+
+    pdf_buf = generate_schedule_pdf(
+        session=session,
+        tenant_id=user.tenant_id,
+        start_date=start_date,
+        end_date=end_date,
+        include_drafts=include_drafts,
+    )
+    return StreamingResponse(
+        pdf_buf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename=grafik_{start_date}_{end_date}.pdf"},
+    )
+
+
+class AvailabilityRemindRequest(BaseModel):
+    week_start: date
+    week_end: date
+    user_ids: Optional[List[UUID]] = None
+
+
+@router.get("/availability/submission-status")
+def get_availability_submission_status(
+    week_start: date,
+    week_end: date,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_manager_user),
+):
+    from ..services.availability_reminder_service import AvailabilityReminderService
+
+    if week_start > week_end:
+        raise HTTPException(status_code=400, detail="week_start must be <= week_end")
+    svc = AvailabilityReminderService(session)
+    return svc.get_submission_status(current_user.tenant_id, week_start, week_end)
+
+
+@router.post("/availability/remind")
+def send_availability_reminders(
+    payload: AvailabilityRemindRequest,
+    background_tasks: BackgroundTasks,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_manager_user),
+):
+    from ..services.availability_reminder_service import AvailabilityReminderService
+
+    if payload.week_start > payload.week_end:
+        raise HTTPException(status_code=400, detail="week_start must be <= week_end")
+    svc = AvailabilityReminderService(session)
+    return svc.send_reminders(
+        tenant_id=current_user.tenant_id,
+        week_start=payload.week_start,
+        week_end=payload.week_end,
+        reminder_type="MANUAL",
+        user_ids=payload.user_ids,
+        actor=current_user,
+        background_tasks=background_tasks,
+    )
 
 
 # --- Module A: Daily Closeout & Payroll ---
@@ -1253,10 +1347,10 @@ async def export_monthly_payroll_csv(
     request: Request,
     year: int = Query(..., ge=2000, le=2100),
     month: int = Query(..., ge=1, le=12),
-    token: Optional[str] = Query(None),
+    ticket: Optional[str] = Query(None),
     session: Session = Depends(get_session),
 ):
-    user = await _resolve_export_manager(request, token, session)
+    user = await _resolve_export_manager(request, ticket, session)
     ops = OperationsService(session, user.tenant_id)
     csv_buf = ops.export_monthly_payroll_csv(year, month)
     return StreamingResponse(
@@ -1270,10 +1364,10 @@ async def export_monthly_payroll_pdf(
     request: Request,
     year: int = Query(..., ge=2000, le=2100),
     month: int = Query(..., ge=1, le=12),
-    token: Optional[str] = Query(None),
+    ticket: Optional[str] = Query(None),
     session: Session = Depends(get_session),
 ):
-    user = await _resolve_export_manager(request, token, session)
+    user = await _resolve_export_manager(request, ticket, session)
     ops = OperationsService(session, user.tenant_id)
     pdf_buf = ops.export_monthly_payroll_pdf(year, month)
     return StreamingResponse(
@@ -1375,10 +1469,10 @@ async def export_haccp_pdf(
     request: Request,
     start_date: date,
     end_date: date,
-    token: Optional[str] = Query(None),
+    ticket: Optional[str] = Query(None),
     session: Session = Depends(get_session),
 ):
-    user = await _resolve_export_manager(request, token, session)
+    user = await _resolve_export_manager(request, ticket, session)
     ops = OperationsService(session, user.tenant_id)
     pdf_buf = ops.export_haccp_pdf(start_date, end_date)
     return StreamingResponse(

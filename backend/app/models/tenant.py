@@ -33,6 +33,11 @@ class RestaurantConfig(SQLModel, table=True):
     require_checklists: bool = Field(default=True)
     enable_tip_pool: bool = Field(default=True)
     enable_daily_closeout: bool = Field(default=True)
+    availability_deadline_enabled: bool = Field(default=False, sa_column_kwargs={"server_default": "false"})
+    availability_deadline_day: int = Field(default=2, sa_column_kwargs={"server_default": "2"})
+    availability_deadline_time: str = Field(default="20:00", sa_column_kwargs={"server_default": "'20:00'"})
+    availability_auto_reminder_enabled: bool = Field(default=False, sa_column_kwargs={"server_default": "false"})
+    availability_reminder_hours_before: int = Field(default=24, sa_column_kwargs={"server_default": "24"})
     is_active: bool = Field(default=True)
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 

@@ -178,7 +178,8 @@ class _TeamTabState extends ConsumerState<TeamTab> {
                                 final firstName =
                                     firstNameController.text.trim();
                                 final lastName = lastNameController.text.trim();
-                                final email = emailController.text.trim();
+                                final email = emailController.text.trim().toLowerCase();
+                                final emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
                                 final rate = double.tryParse(
                                   hourlyRateController.text
                                       .replaceAll(',', '.')
@@ -188,6 +189,14 @@ class _TeamTabState extends ConsumerState<TeamTab> {
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     const SnackBar(
                                       content: Text('Imię jest wymagane'),
+                                    ),
+                                  );
+                                  return;
+                                }
+                                if (email.isEmpty || !emailRegex.hasMatch(email)) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Podaj poprawny adres e-mail'),
                                     ),
                                   );
                                   return;
@@ -203,7 +212,7 @@ class _TeamTabState extends ConsumerState<TeamTab> {
                                   await api.updateUser(
                                     user.id,
                                     fullName: fullName,
-                                    email: email.isNotEmpty ? email : null,
+                                    email: email,
                                     hourlyRate: rate,
                                     clearHourlyRate:
                                         hourlyRateController.text.trim().isEmpty,
@@ -938,18 +947,6 @@ class _TeamTabState extends ConsumerState<TeamTab> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             TextFormField(
-                              controller: usernameController,
-                              decoration: const InputDecoration(
-                                labelText: 'Login *',
-                              ),
-                              validator:
-                                  (v) =>
-                                      v != null && v.length >= 3
-                                          ? null
-                                          : 'Min. 3 znaki',
-                            ),
-                            const SizedBox(height: 16),
-                            TextFormField(
                               controller: passwordController,
                               decoration: const InputDecoration(
                                 labelText: 'Hasło *',
@@ -974,8 +971,19 @@ class _TeamTabState extends ConsumerState<TeamTab> {
                             TextFormField(
                               controller: emailController,
                               decoration: const InputDecoration(
-                                labelText: 'Email',
+                                labelText: 'Email *',
+                                hintText: 'np. jan.kowalski@firma.pl',
                               ),
+                              keyboardType: TextInputType.emailAddress,
+                              validator: (v) {
+                                final val = v?.trim() ?? '';
+                                if (val.isEmpty) return 'Email jest wymagany';
+                                final re = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+                                if (!re.hasMatch(val)) {
+                                  return 'Nieprawidłowy format adresu e-mail';
+                                }
+                                return null;
+                              },
                             ),
                             const SizedBox(height: 16),
                             DropdownButtonFormField<String>(
@@ -1060,14 +1068,10 @@ class _TeamTabState extends ConsumerState<TeamTab> {
                                 try {
                                   final api = ref.read(apiServiceProvider);
                                   await api.createUser(
-                                    username: usernameController.text,
                                     password: passwordController.text,
                                     fullName: fullNameController.text,
                                     roleSystem: roleSystem,
-                                    email:
-                                        emailController.text.isNotEmpty
-                                            ? emailController.text
-                                            : null,
+                                    email: emailController.text.trim().toLowerCase(),
                                     targetHoursPerMonth: int.tryParse(
                                       hoursController.text,
                                     ),

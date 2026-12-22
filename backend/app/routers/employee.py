@@ -302,6 +302,11 @@ def get_employee_restaurant_config(
             "enable_tip_pool": True,
             "enable_daily_closeout": True,
             "pos_enabled": False,
+            "availability_deadline_enabled": False,
+            "availability_deadline_day": 2,
+            "availability_deadline_time": "20:00",
+            "availability_auto_reminder_enabled": False,
+            "availability_reminder_hours_before": 24,
         }
     return {
         "id": config.id,
@@ -312,6 +317,11 @@ def get_employee_restaurant_config(
         "enable_tip_pool": bool(config.enable_tip_pool),
         "enable_daily_closeout": bool(getattr(config, "enable_daily_closeout", True)),
         "pos_enabled": bool(config.pos_enabled),
+        "availability_deadline_enabled": bool(getattr(config, "availability_deadline_enabled", False)),
+        "availability_deadline_day": int(getattr(config, "availability_deadline_day", 2)),
+        "availability_deadline_time": str(getattr(config, "availability_deadline_time", "20:00")),
+        "availability_auto_reminder_enabled": bool(getattr(config, "availability_auto_reminder_enabled", False)),
+        "availability_reminder_hours_before": int(getattr(config, "availability_reminder_hours_before", 24)),
     }
 
 

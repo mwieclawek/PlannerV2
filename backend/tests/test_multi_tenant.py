@@ -47,7 +47,7 @@ async def test_email_login_without_tenant_slug(client: AsyncClient, session: Ses
 
 @pytest.mark.asyncio
 async def test_username_login_with_tenant_slug(client: AsyncClient, session: Session):
-    """Users without email can log in with username and X-Tenant-Slug header."""
+    """Email-only login policy: username login (even with X-Tenant-Slug) is rejected with 401."""
     rest = RestaurantConfig(name="Sushi Bar", slug="sushi-bar")
     session.add(rest)
     session.commit()
@@ -56,7 +56,7 @@ async def test_username_login_with_tenant_slug(client: AsyncClient, session: Ses
     user = User(
         tenant_id=rest.id,
         username="kenji",
-        email=None,  # No email on production
+        email="kenji@sushi.jp",
         password_hash=get_password_hash("KenjiPass1"),
         full_name="Kenji Sato",
         role_system=RoleSystem.EMPLOYEE
@@ -64,7 +64,7 @@ async def test_username_login_with_tenant_slug(client: AsyncClient, session: Ses
     session.add(user)
     session.commit()
 
-    # Login with username + X-Tenant-Slug
+    # Username login rejected
     response = await client.post(
         "/auth/token",
         data={"username": "kenji", "password": "KenjiPass1"},
@@ -73,8 +73,16 @@ async def test_username_login_with_tenant_slug(client: AsyncClient, session: Ses
             "X-Tenant-Slug": "sushi-bar"
         }
     )
-    assert response.status_code == 200, response.text
-    token = response.json()["access_token"]
+    assert response.status_code == 401
+
+    # Email login succeeds
+    response_email = await client.post(
+        "/auth/token",
+        data={"username": "KENJI@sushi.jp", "password": "KenjiPass1"},
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    assert response_email.status_code == 200, response_email.text
+    token = response_email.json()["access_token"]
 
     me_resp = await client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert me_resp.status_code == 200
@@ -83,7 +91,7 @@ async def test_username_login_with_tenant_slug(client: AsyncClient, session: Ses
 
 @pytest.mark.asyncio
 async def test_username_login_requires_tenant_slug_when_ambiguous(client: AsyncClient, session: Session):
-    """When the same username exists in multiple restaurants, slug is required."""
+    """Ambiguous username login without email is rejected with 401."""
     rest1 = RestaurantConfig(name="Bistro 1", slug="bistro-1")
     rest2 = RestaurantConfig(name="Bistro 2", slug="bistro-2")
     session.add_all([rest1, rest2])
@@ -94,6 +102,7 @@ async def test_username_login_requires_tenant_slug_when_ambiguous(client: AsyncC
     user1 = User(
         tenant_id=rest1.id,
         username="jan",
+        email="jan1@bistro.pl",
         password_hash=get_password_hash("JanPass123"),
         full_name="Jan Kowalski 1",
         role_system=RoleSystem.EMPLOYEE
@@ -101,6 +110,7 @@ async def test_username_login_requires_tenant_slug_when_ambiguous(client: AsyncC
     user2 = User(
         tenant_id=rest2.id,
         username="jan",
+        email="jan2@bistro.pl",
         password_hash=get_password_hash("JanPass123"),
         full_name="Jan Kowalski 2",
         role_system=RoleSystem.EMPLOYEE
@@ -108,18 +118,16 @@ async def test_username_login_requires_tenant_slug_when_ambiguous(client: AsyncC
     session.add_all([user1, user2])
     session.commit()
 
-    # Attempt login without tenant slug -> ambiguous -> 400
     response = await client.post(
         "/auth/token",
         data={"username": "jan", "password": "JanPass123"},
         headers={"Content-Type": "application/x-www-form-urlencoded"}
     )
-    assert response.status_code == 400
-    assert "multiple restaurants" in response.json()["detail"]
+    assert response.status_code == 401
 
 @pytest.mark.asyncio
 async def test_same_username_in_different_restaurants(client: AsyncClient, session: Session):
-    """Two different restaurants can have employees with the same username."""
+    """Two different restaurants can have employees with the same internal username, distinguished by unique emails."""
     rest1 = RestaurantConfig(name="Restauracja A", slug="rest-a")
     rest2 = RestaurantConfig(name="Restauracja B", slug="rest-b")
     session.add_all([rest1, rest2])
@@ -130,6 +138,7 @@ async def test_same_username_in_different_restaurants(client: AsyncClient, sessi
     user1 = User(
         tenant_id=rest1.id,
         username="kelner",
+        email="kelner@resta.pl",
         password_hash=get_password_hash("PassA1234"),
         full_name="Kelner A",
         role_system=RoleSystem.EMPLOYEE
@@ -137,6 +146,7 @@ async def test_same_username_in_different_restaurants(client: AsyncClient, sessi
     user2 = User(
         tenant_id=rest2.id,
         username="kelner",
+        email="kelner@restb.pl",
         password_hash=get_password_hash("PassB1234"),
         full_name="Kelner B",
         role_system=RoleSystem.EMPLOYEE
@@ -144,11 +154,10 @@ async def test_same_username_in_different_restaurants(client: AsyncClient, sessi
     session.add_all([user1, user2])
     session.commit()
 
-    # Login to Restaurant A
     resp_a = await client.post(
         "/auth/token",
-        data={"username": "kelner", "password": "PassA1234"},
-        headers={"Content-Type": "application/x-www-form-urlencoded", "X-Tenant-Slug": "rest-a"}
+        data={"username": "kelner@resta.pl", "password": "PassA1234"},
+        headers={"Content-Type": "application/x-www-form-urlencoded"}
     )
     assert resp_a.status_code == 200
     token_a = resp_a.json()["access_token"]
@@ -156,11 +165,10 @@ async def test_same_username_in_different_restaurants(client: AsyncClient, sessi
     assert me_a.json()["full_name"] == "Kelner A"
     assert me_a.json()["tenant_slug"] == "rest-a"
 
-    # Login to Restaurant B
     resp_b = await client.post(
         "/auth/token",
-        data={"username": "kelner", "password": "PassB1234"},
-        headers={"Content-Type": "application/x-www-form-urlencoded", "X-Tenant-Slug": "rest-b"}
+        data={"username": "kelner@restb.pl", "password": "PassB1234"},
+        headers={"Content-Type": "application/x-www-form-urlencoded"}
     )
     assert resp_b.status_code == 200
     token_b = resp_b.json()["access_token"]

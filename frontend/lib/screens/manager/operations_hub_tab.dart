@@ -124,22 +124,22 @@ class _PayrollSubTabState extends ConsumerState<_PayrollSubTab> {
 
   Future<void> _exportCsv() async {
     final api = ref.read(apiServiceProvider);
-    final token = await api.getToken();
+    final ticket = await api.createExportTicket();
     final url = api.getPayrollExportCsvUrl(
       _selectedMonth.year,
       _selectedMonth.month,
-      token: token,
+      ticket: ticket,
     );
     await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
   }
 
   Future<void> _exportPdf() async {
     final api = ref.read(apiServiceProvider);
-    final token = await api.getToken();
+    final ticket = await api.createExportTicket();
     final url = api.getPayrollExportPdfUrl(
       _selectedMonth.year,
       _selectedMonth.month,
-      token: token,
+      ticket: ticket,
     );
     await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
   }
@@ -565,8 +565,8 @@ class _ChecklistsAndHaccpSubTabState
     final now = DateTime.now();
     final start = DateTime(now.year, now.month, 1);
     final api = ref.read(apiServiceProvider);
-    final token = await api.getToken();
-    final url = api.getHaccpExportPdfUrl(start, now, token: token);
+    final ticket = await api.createExportTicket();
+    final url = api.getHaccpExportPdfUrl(start, now, ticket: ticket);
     await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
   }
 

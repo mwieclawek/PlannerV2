@@ -47,6 +47,7 @@ async def test_create_user_duplicate_username(client: AsyncClient, manager_token
     # Create valid user first
     user = User(
         username="existing",
+        email="existing1@example.com",
         password_hash=get_password_hash("pass"),
         full_name="Existing",
         role_system=RoleSystem.EMPLOYEE
@@ -59,6 +60,7 @@ async def test_create_user_duplicate_username(client: AsyncClient, manager_token
         headers=manager_token_headers,
         json={
             "username": "existing",
+            "email": "existing2@example.com",
             "password": "Password123",
             "full_name": "Duplicate",
             "role_system": "EMPLOYEE"
@@ -92,4 +94,4 @@ async def test_create_user_duplicate_email(client: AsyncClient, manager_token_he
         }
     )
     assert response.status_code == 400
-    assert "Email already registered" in response.json()["detail"]
+    assert "e-mail" in response.json()["detail"].lower()

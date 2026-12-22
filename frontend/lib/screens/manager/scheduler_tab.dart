@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../providers/providers.dart';
 import '../../models/models.dart';
 import '../../utils/app_toast.dart';
@@ -1030,6 +1031,59 @@ class _SchedulerTabState extends ConsumerState<SchedulerTab> {
     }
   }
 
+  Future<void> _exportSchedulePdf() async {
+    if (_hasUnsavedChanges) {
+      final choice = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Niezapisane zmiany'),
+          content: const Text(
+            'Masz niezapisane zmiany w szkicu. PDF zostanie wygenerowany na podstawie ostatnio zapisanego grafiku — zapisać przed eksportem?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop('cancel'),
+              child: const Text('Anuluj'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop('saved_only'),
+              child: const Text('Eksportuj zapisany'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop('save_and_export'),
+              child: const Text('Zapisz i eksportuj'),
+            ),
+          ],
+        ),
+      );
+      if (choice == null || choice == 'cancel') return;
+      if (choice == 'save_and_export') {
+        await _saveChanges();
+        if (_hasUnsavedChanges) return;
+      }
+    }
+
+    try {
+      final api = ref.read(apiServiceProvider);
+      final ticket = await api.createExportTicket();
+      final url = api.getScheduleExportPdfUrl(
+        _selectedWeekStart,
+        _selectedWeekEnd,
+        ticket: ticket,
+        includeDrafts: true,
+      );
+      await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    } catch (e) {
+      if (mounted) {
+        AppToast.show(
+          context,
+          'Błąd eksportu PDF: $e',
+          type: ToastType.error,
+        );
+      }
+    }
+  }
+
   Future<void> _publishSchedule() async {
     final confirm = await showDialog<bool>(
       context: context,
@@ -1555,10 +1609,21 @@ class _SchedulerTabState extends ConsumerState<SchedulerTab> {
                     fontWeight: FontWeight.bold,
                   ),
                 ),
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.history_rounded, size: 18),
-                  label: const Text('Historia zmian tygodnia'),
-                  onPressed: _showWeekAuditLogDialog,
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.picture_as_pdf, size: 18),
+                      label: const Text('Eksportuj PDF'),
+                      onPressed: _isSaving ? null : _exportSchedulePdf,
+                    ),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.history_rounded, size: 18),
+                      label: const Text('Historia zmian tygodnia'),
+                      onPressed: _showWeekAuditLogDialog,
+                    ),
+                  ],
                 ),
               ],
             ),

@@ -213,14 +213,13 @@ class MockApiService extends _i1.Mock implements _i4.ApiService {
   _i6.Future<String> login(
     String? email,
     String? password, {
-    String? tenantSlug,
     bool? rememberMe = true,
   }) =>
       (super.noSuchMethod(
             Invocation.method(
               #login,
               [email, password],
-              {#tenantSlug: tenantSlug, #rememberMe: rememberMe},
+              {#rememberMe: rememberMe},
             ),
             returnValue: _i6.Future<String>.value(
               _i5.dummyValue<String>(
@@ -228,7 +227,7 @@ class MockApiService extends _i1.Mock implements _i4.ApiService {
                 Invocation.method(
                   #login,
                   [email, password],
-                  {#tenantSlug: tenantSlug, #rememberMe: rememberMe},
+                  {#rememberMe: rememberMe},
                 ),
               ),
             ),
@@ -581,11 +580,11 @@ class MockApiService extends _i1.Mock implements _i4.ApiService {
 
   @override
   _i6.Future<void> createUser({
-    required String? username,
+    String? username,
     required String? password,
     required String? fullName,
     required String? roleSystem,
-    String? email,
+    required String? email,
     int? targetHoursPerMonth,
     int? targetShiftsPerMonth,
     double? hourlyRate,
@@ -830,6 +829,11 @@ class MockApiService extends _i1.Mock implements _i4.ApiService {
     bool? enableTipPool,
     bool? requireChecklists,
     bool? enableDailyCloseout,
+    bool? availabilityDeadlineEnabled,
+    int? availabilityDeadlineDay,
+    String? availabilityDeadlineTime,
+    bool? availabilityAutoReminderEnabled,
+    int? availabilityReminderHoursBefore,
   }) =>
       (super.noSuchMethod(
             Invocation.method(
@@ -843,12 +847,53 @@ class MockApiService extends _i1.Mock implements _i4.ApiService {
                 #enableTipPool: enableTipPool,
                 #requireChecklists: requireChecklists,
                 #enableDailyCloseout: enableDailyCloseout,
+                #availabilityDeadlineEnabled: availabilityDeadlineEnabled,
+                #availabilityDeadlineDay: availabilityDeadlineDay,
+                #availabilityDeadlineTime: availabilityDeadlineTime,
+                #availabilityAutoReminderEnabled:
+                    availabilityAutoReminderEnabled,
+                #availabilityReminderHoursBefore:
+                    availabilityReminderHoursBefore,
               },
             ),
             returnValue: _i6.Future<void>.value(),
             returnValueForMissingStub: _i6.Future<void>.value(),
           )
           as _i6.Future<void>);
+
+  @override
+  _i6.Future<Map<String, dynamic>> getAvailabilitySubmissionStatus(
+    DateTime? weekStart,
+    DateTime? weekEnd,
+  ) =>
+      (super.noSuchMethod(
+            Invocation.method(#getAvailabilitySubmissionStatus, [
+              weekStart,
+              weekEnd,
+            ]),
+            returnValue: _i6.Future<Map<String, dynamic>>.value(
+              <String, dynamic>{},
+            ),
+          )
+          as _i6.Future<Map<String, dynamic>>);
+
+  @override
+  _i6.Future<Map<String, dynamic>> sendAvailabilityReminders(
+    DateTime? weekStart,
+    DateTime? weekEnd, {
+    List<String>? userIds,
+  }) =>
+      (super.noSuchMethod(
+            Invocation.method(
+              #sendAvailabilityReminders,
+              [weekStart, weekEnd],
+              {#userIds: userIds},
+            ),
+            returnValue: _i6.Future<Map<String, dynamic>>.value(
+              <String, dynamic>{},
+            ),
+          )
+          as _i6.Future<Map<String, dynamic>>);
 
   @override
   _i6.Future<List<_i3.TeamAvailability>> getTeamAvailability(
@@ -1007,6 +1052,43 @@ class MockApiService extends _i1.Mock implements _i4.ApiService {
           as _i6.Future<String?>);
 
   @override
+  _i6.Future<String> createExportTicket() =>
+      (super.noSuchMethod(
+            Invocation.method(#createExportTicket, []),
+            returnValue: _i6.Future<String>.value(
+              _i5.dummyValue<String>(
+                this,
+                Invocation.method(#createExportTicket, []),
+              ),
+            ),
+          )
+          as _i6.Future<String>);
+
+  @override
+  String getScheduleExportPdfUrl(
+    DateTime? startDate,
+    DateTime? endDate, {
+    required String? ticket,
+    bool? includeDrafts = true,
+  }) =>
+      (super.noSuchMethod(
+            Invocation.method(
+              #getScheduleExportPdfUrl,
+              [startDate, endDate],
+              {#ticket: ticket, #includeDrafts: includeDrafts},
+            ),
+            returnValue: _i5.dummyValue<String>(
+              this,
+              Invocation.method(
+                #getScheduleExportPdfUrl,
+                [startDate, endDate],
+                {#ticket: ticket, #includeDrafts: includeDrafts},
+              ),
+            ),
+          )
+          as String);
+
+  @override
   String getAttendanceExportUrl(
     DateTime? startDate,
     DateTime? endDate, {
@@ -1014,7 +1096,7 @@ class MockApiService extends _i1.Mock implements _i4.ApiService {
     String? userId,
     String? sortBy,
     String? sortDir,
-    String? token,
+    String? ticket,
   }) =>
       (super.noSuchMethod(
             Invocation.method(
@@ -1025,7 +1107,7 @@ class MockApiService extends _i1.Mock implements _i4.ApiService {
                 #userId: userId,
                 #sortBy: sortBy,
                 #sortDir: sortDir,
-                #token: token,
+                #ticket: ticket,
               },
             ),
             returnValue: _i5.dummyValue<String>(
@@ -1038,7 +1120,7 @@ class MockApiService extends _i1.Mock implements _i4.ApiService {
                   #userId: userId,
                   #sortBy: sortBy,
                   #sortDir: sortDir,
-                  #token: token,
+                  #ticket: ticket,
                 },
               ),
             ),
@@ -1997,38 +2079,38 @@ class MockApiService extends _i1.Mock implements _i4.ApiService {
           as _i6.Future<_i3.MonthlyPayrollSummary>);
 
   @override
-  String getPayrollExportCsvUrl(int? year, int? month, {String? token}) =>
+  String getPayrollExportCsvUrl(int? year, int? month, {String? ticket}) =>
       (super.noSuchMethod(
             Invocation.method(
               #getPayrollExportCsvUrl,
               [year, month],
-              {#token: token},
+              {#ticket: ticket},
             ),
             returnValue: _i5.dummyValue<String>(
               this,
               Invocation.method(
                 #getPayrollExportCsvUrl,
                 [year, month],
-                {#token: token},
+                {#ticket: ticket},
               ),
             ),
           )
           as String);
 
   @override
-  String getPayrollExportPdfUrl(int? year, int? month, {String? token}) =>
+  String getPayrollExportPdfUrl(int? year, int? month, {String? ticket}) =>
       (super.noSuchMethod(
             Invocation.method(
               #getPayrollExportPdfUrl,
               [year, month],
-              {#token: token},
+              {#ticket: ticket},
             ),
             returnValue: _i5.dummyValue<String>(
               this,
               Invocation.method(
                 #getPayrollExportPdfUrl,
                 [year, month],
-                {#token: token},
+                {#ticket: ticket},
               ),
             ),
           )
@@ -2277,20 +2359,20 @@ class MockApiService extends _i1.Mock implements _i4.ApiService {
   String getHaccpExportPdfUrl(
     DateTime? startDate,
     DateTime? endDate, {
-    String? token,
+    String? ticket,
   }) =>
       (super.noSuchMethod(
             Invocation.method(
               #getHaccpExportPdfUrl,
               [startDate, endDate],
-              {#token: token},
+              {#ticket: ticket},
             ),
             returnValue: _i5.dummyValue<String>(
               this,
               Invocation.method(
                 #getHaccpExportPdfUrl,
                 [startDate, endDate],
-                {#token: token},
+                {#ticket: ticket},
               ),
             ),
           )

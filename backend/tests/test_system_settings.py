@@ -20,6 +20,7 @@ async def test_normal_user_blocked_when_login_disabled(client: AsyncClient, sess
     # 2. Setup standard employee user
     user = User(
         username="jan_kowalski",
+        email="jan.kowalski@test.pl",
         password_hash=get_password_hash("Password123!"),
         full_name="Jan Kowalski",
         role_system=RoleSystem.EMPLOYEE,
@@ -28,10 +29,10 @@ async def test_normal_user_blocked_when_login_disabled(client: AsyncClient, sess
     session.add(user)
     session.commit()
 
-    # 3. Attempt login
+    # 3. Attempt login with email
     response = await client.post(
         "/auth/token",
-        data={"username": "jan_kowalski", "password": "Password123!"}
+        data={"username": "jan.kowalski@test.pl", "password": "Password123!"}
     )
     assert response.status_code == 403
     assert response.json()["detail"] == custom_msg
@@ -47,17 +48,19 @@ async def test_admin_and_mateusz_can_login_when_login_disabled(client: AsyncClie
         settings.is_login_enabled = False
     session.add(settings)
 
-    # 2. Create user 'mateusz'
+    # 2. Create user 'mateusz' (regular MANAGER without superadmin/ADMIN — NO backdoor!)
     mateusz = User(
         username="mateusz",
+        email="mateusz@test.pl",
         password_hash=get_password_hash("AdminPass123!"),
-        full_name="Mateusz Admin",
+        full_name="Mateusz Manager",
         role_system=RoleSystem.MANAGER,
         is_active=True
     )
     # 3. Create user with RoleSystem.ADMIN
     admin_role_user = User(
         username="super_admin",
+        email="super_admin@test.pl",
         password_hash=get_password_hash("AdminPass123!"),
         full_name="Super Admin",
         role_system=RoleSystem.ADMIN,
@@ -66,18 +69,17 @@ async def test_admin_and_mateusz_can_login_when_login_disabled(client: AsyncClie
     session.add_all([mateusz, admin_role_user])
     session.commit()
 
-    # 4. Attempt login for mateusz
+    # 4. Mateusz (regular MANAGER) is now blocked during maintenance mode (no hardcoded backdoor)
     resp_mateusz = await client.post(
         "/auth/token",
-        data={"username": "mateusz", "password": "AdminPass123!"}
+        data={"username": "mateusz@test.pl", "password": "AdminPass123!"}
     )
-    assert resp_mateusz.status_code == 200
-    assert "access_token" in resp_mateusz.json()
+    assert resp_mateusz.status_code == 403
 
-    # 5. Attempt login for admin_role_user
+    # 5. ADMIN role user can still login
     resp_admin = await client.post(
         "/auth/token",
-        data={"username": "super_admin", "password": "AdminPass123!"}
+        data={"username": "super_admin@test.pl", "password": "AdminPass123!"}
     )
     assert resp_admin.status_code == 200
     assert "access_token" in resp_admin.json()

@@ -1,6 +1,12 @@
 """Integration tests for the POS v2 API (/pos/v2/)."""
+import os
 import pytest
 from httpx import AsyncClient
+
+pytestmark = pytest.mark.skipif(
+    os.getenv("ENABLE_POS_MODULE", "false").strip().lower() != "true",
+    reason="POS module disabled by default",
+)
 
 # All tests use the conftest.py fixtures: session, client, auth_headers, employee_headers
 

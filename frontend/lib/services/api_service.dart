@@ -14,7 +14,15 @@ class ApiService {
   String? _memoryRefreshToken;
   bool _isRefreshing = false;
 
-  ApiService(this.baseUrl) : _dio = Dio(BaseOptions(baseUrl: baseUrl)) {
+  ApiService(this.baseUrl)
+      : _dio = Dio(
+          BaseOptions(
+            baseUrl: baseUrl,
+            connectTimeout: const Duration(seconds: 10),
+            receiveTimeout: const Duration(seconds: 90),
+            sendTimeout: const Duration(seconds: 30),
+          ),
+        ) {
     _dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
@@ -56,7 +64,13 @@ class ApiService {
               final rememberMe = prefs.getBool('remember_me') ?? true;
 
               if (refreshToken != null && refreshToken.isNotEmpty) {
-                final refreshDio = Dio(BaseOptions(baseUrl: baseUrl));
+                final refreshDio = Dio(
+                  BaseOptions(
+                    baseUrl: baseUrl,
+                    connectTimeout: const Duration(seconds: 8),
+                    receiveTimeout: const Duration(seconds: 8),
+                  ),
+                );
                 final refreshRes = await refreshDio.post(
                   '/auth/refresh',
                   options: Options(
@@ -116,18 +130,13 @@ class ApiService {
   Future<String> login(
     String email,
     String password, {
-    String? tenantSlug,
     bool rememberMe = true,
   }) async {
     final response = await _dio.post(
       '/auth/token',
-      data: {'username': email, 'password': password},
+      data: {'username': email.trim().toLowerCase(), 'password': password},
       options: Options(
         contentType: Headers.formUrlEncodedContentType,
-        headers: {
-          if (tenantSlug != null && tenantSlug.isNotEmpty)
-            'X-Tenant-Slug': tenantSlug,
-        },
       ),
     );
     final token = response.data['access_token'] as String;
@@ -175,7 +184,13 @@ class ApiService {
   }
 
   Future<User> getCurrentUser() async {
-    final response = await _dio.get('/auth/me');
+    final response = await _dio.get(
+      '/auth/me',
+      options: Options(
+        receiveTimeout: const Duration(seconds: 8),
+        sendTimeout: const Duration(seconds: 8),
+      ),
+    );
     return User.fromJson(response.data);
   }
 
@@ -266,10 +281,29 @@ class ApiService {
   }
 
   Future<void> changePassword(String oldPassword, String newPassword) async {
-    await _dio.put(
+    final response = await _dio.put(
       '/auth/change-password',
       data: {'old_password': oldPassword, 'new_password': newPassword},
     );
+    final data = response.data;
+    if (data is Map) {
+      final newAccess = data['access_token'] as String?;
+      final newRefresh = data['refresh_token'] as String?;
+      if (newAccess != null && newAccess.isNotEmpty) {
+        _memoryAccessToken = newAccess;
+        if (newRefresh != null && newRefresh.isNotEmpty) {
+          _memoryRefreshToken = newRefresh;
+        }
+        final prefs = await SharedPreferences.getInstance();
+        final rememberMe = prefs.getBool('remember_me') ?? true;
+        if (rememberMe) {
+          await prefs.setString('access_token', newAccess);
+          if (newRefresh != null && newRefresh.isNotEmpty) {
+            await prefs.setString('refresh_token', newRefresh);
+          }
+        }
+      }
+    }
   }
 
   // Roles
@@ -506,11 +540,11 @@ class ApiService {
   }
 
   Future<void> createUser({
-    required String username,
+    String? username,
     required String password,
     required String fullName,
     required String roleSystem,
-    String? email,
+    required String email,
     int? targetHoursPerMonth,
     int? targetShiftsPerMonth,
     double? hourlyRate,
@@ -518,11 +552,12 @@ class ApiService {
     await _dio.post(
       '/manager/users',
       data: {
-        'username': username,
+        if (username != null && username.trim().isNotEmpty)
+          'username': username.trim().toLowerCase(),
         'password': password,
         'full_name': fullName,
         'role_system': roleSystem,
-        if (email != null && email.isNotEmpty) 'email': email,
+        'email': email.trim().toLowerCase(),
         if (targetHoursPerMonth != null)
           'target_hours_per_month': targetHoursPerMonth,
         if (targetShiftsPerMonth != null)
@@ -726,6 +761,11 @@ class ApiService {
     bool? enableTipPool,
     bool? requireChecklists,
     bool? enableDailyCloseout,
+    bool? availabilityDeadlineEnabled,
+    int? availabilityDeadlineDay,
+    String? availabilityDeadlineTime,
+    bool? availabilityAutoReminderEnabled,
+    int? availabilityReminderHoursBefore,
   }) async {
     final data = <String, dynamic>{
       'name': name,
@@ -750,7 +790,54 @@ class ApiService {
     if (enableDailyCloseout != null) {
       data['enable_daily_closeout'] = enableDailyCloseout;
     }
+    if (availabilityDeadlineEnabled != null) {
+      data['availability_deadline_enabled'] = availabilityDeadlineEnabled;
+    }
+    if (availabilityDeadlineDay != null) {
+      data['availability_deadline_day'] = availabilityDeadlineDay;
+    }
+    if (availabilityDeadlineTime != null) {
+      data['availability_deadline_time'] = availabilityDeadlineTime;
+    }
+    if (availabilityAutoReminderEnabled != null) {
+      data['availability_auto_reminder_enabled'] =
+          availabilityAutoReminderEnabled;
+    }
+    if (availabilityReminderHoursBefore != null) {
+      data['availability_reminder_hours_before'] =
+          availabilityReminderHoursBefore;
+    }
     await _dio.post('/manager/config', data: data);
+  }
+
+  Future<Map<String, dynamic>> getAvailabilitySubmissionStatus(
+    DateTime weekStart,
+    DateTime weekEnd,
+  ) async {
+    final response = await _dio.get(
+      '/manager/availability/submission-status',
+      queryParameters: {
+        'week_start': weekStart.toIso8601String().split('T')[0],
+        'week_end': weekEnd.toIso8601String().split('T')[0],
+      },
+    );
+    return response.data as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> sendAvailabilityReminders(
+    DateTime weekStart,
+    DateTime weekEnd, {
+    List<String>? userIds,
+  }) async {
+    final response = await _dio.post(
+      '/manager/availability/remind',
+      data: {
+        'week_start': weekStart.toIso8601String().split('T')[0],
+        'week_end': weekEnd.toIso8601String().split('T')[0],
+        if (userIds != null) 'user_ids': userIds,
+      },
+    );
+    return response.data as Map<String, dynamic>;
   }
 
   // Team Availability (Manager)
@@ -884,6 +971,23 @@ class ApiService {
     return prefs.getString('access_token');
   }
 
+  Future<String> createExportTicket() async {
+    final response = await _dio.post('/manager/export-ticket');
+    return (response.data as Map<String, dynamic>)['ticket'] as String;
+  }
+
+  String getScheduleExportPdfUrl(
+    DateTime startDate,
+    DateTime endDate, {
+    required String ticket,
+    bool includeDrafts = true,
+  }) {
+    final start = startDate.toIso8601String().split('T')[0];
+    final end = endDate.toIso8601String().split('T')[0];
+    return '$baseUrl/manager/schedules/export/pdf?start_date=$start&end_date=$end'
+        '&include_drafts=$includeDrafts&ticket=${Uri.encodeQueryComponent(ticket)}';
+  }
+
   String getAttendanceExportUrl(
     DateTime startDate,
     DateTime endDate, {
@@ -891,7 +995,7 @@ class ApiService {
     String? userId,
     String? sortBy,
     String? sortDir,
-    String? token,
+    String? ticket,
   }) {
     final start = startDate.toIso8601String().split('T')[0];
     final end = endDate.toIso8601String().split('T')[0];
@@ -909,8 +1013,8 @@ class ApiService {
     if (sortDir != null && sortDir.isNotEmpty) {
       url += '&sort_dir=${Uri.encodeQueryComponent(sortDir)}';
     }
-    if (token != null && token.isNotEmpty) {
-      url += '&token=${Uri.encodeQueryComponent(token)}';
+    if (ticket != null && ticket.isNotEmpty) {
+      url += '&ticket=${Uri.encodeQueryComponent(ticket)}';
     }
     return url;
   }
@@ -1489,15 +1593,19 @@ class ApiService {
     );
   }
 
-  String getPayrollExportCsvUrl(int year, int month, {String? token}) {
+  String getPayrollExportCsvUrl(int year, int month, {String? ticket}) {
     String url = '$baseUrl/manager/payroll/export/csv?year=$year&month=$month';
-    if (token != null) url += '&token=$token';
+    if (ticket != null && ticket.isNotEmpty) {
+      url += '&ticket=${Uri.encodeQueryComponent(ticket)}';
+    }
     return url;
   }
 
-  String getPayrollExportPdfUrl(int year, int month, {String? token}) {
+  String getPayrollExportPdfUrl(int year, int month, {String? ticket}) {
     String url = '$baseUrl/manager/payroll/export/pdf?year=$year&month=$month';
-    if (token != null) url += '&token=$token';
+    if (ticket != null && ticket.isNotEmpty) {
+      url += '&ticket=${Uri.encodeQueryComponent(ticket)}';
+    }
     return url;
   }
 
@@ -1691,13 +1799,15 @@ class ApiService {
   String getHaccpExportPdfUrl(
     DateTime startDate,
     DateTime endDate, {
-    String? token,
+    String? ticket,
   }) {
     final start = startDate.toIso8601String().split('T')[0];
     final end = endDate.toIso8601String().split('T')[0];
     String url =
         '$baseUrl/manager/haccp/export/pdf?start_date=$start&end_date=$end';
-    if (token != null) url += '&token=$token';
+    if (ticket != null && ticket.isNotEmpty) {
+      url += '&ticket=${Uri.encodeQueryComponent(ticket)}';
+    }
     return url;
   }
 

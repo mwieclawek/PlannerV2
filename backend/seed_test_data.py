@@ -89,7 +89,7 @@ def seed_data():
         u_mgr = ensure_user("manager", "Manager1", "Admin", "Manager", RoleSystem.MANAGER, role_mgr, "manager@default.pl")
         u_anna = ensure_user("anna", "Employee1", "Anna", "Nowak", RoleSystem.EMPLOYEE, role_kelner, "anna@default.pl")
         u_piotr = ensure_user("piotr", "Employee1", "Piotr", "Zarycki", RoleSystem.EMPLOYEE, role_kucharz, "piotr@default.pl")
-        u_tomek = ensure_user("tomasz", "Employee1", "Tomasz", "Wiśniewski", RoleSystem.EMPLOYEE, role_kelner)
+        u_tomek = ensure_user("tomasz", "Employee1", "Tomasz", "Wiśniewski", RoleSystem.EMPLOYEE, role_kelner, "tomasz@default.pl")
 
         # 3. Shift Definitions
         shift_rano = session.exec(select(ShiftDefinition).where(ShiftDefinition.name == "ZMIANA 1", ShiftDefinition.tenant_id == tenant_id)).first()
