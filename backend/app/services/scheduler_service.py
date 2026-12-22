@@ -117,9 +117,9 @@ class SchedulerService:
     def save_batch(self, batch: BatchSaveRequest, background_tasks=None, changed_by_user_id: Optional[UUID] = None) -> int:
         self._validate_batch_refs(batch.items)
         from ..models import Attendance, ShiftAuditLog
-        # 1. Clear existing in range
+        # 1. Load existing in range
         statements = select(Schedule).join(User, Schedule.user_id == User.id).where(
-            Schedule.date >= batch.start_date, 
+            Schedule.date >= batch.start_date,
             Schedule.date <= batch.end_date,
             User.tenant_id == self.tenant_id
         )
@@ -146,54 +146,55 @@ class SchedulerService:
         existing_by_key = {(e.date, e.shift_def_id, e.user_id): e for e in existing}
         new_by_key = {(i.date, i.shift_def_id, i.user_id): i for i in batch.items}
 
-        # Log UNASSIGNED for entries present in existing but removed in batch.items
-        for key, old_sched in existing_by_key.items():
-            if key not in new_by_key:
-                emp_obj = users_by_id.get(old_sched.user_id)
-                shift_obj = shifts_by_id.get(old_sched.shift_def_id)
-                role_obj = roles_by_id.get(old_sched.role_id) if old_sched.role_id else None
-                emp_label = emp_obj.full_name if emp_obj else str(old_sched.user_id)
-                shift_label = shift_obj.name if shift_obj else str(old_sched.shift_def_id)
-                role_label = role_obj.name if role_obj else "Pracownik"
-                self.session.add(ShiftAuditLog(
-                    restaurant_id=self.tenant_id,
-                    shift_id=str(old_sched.id),
-                    schedule_id=None,
-                    shift_def_id=old_sched.shift_def_id,
-                    date=old_sched.date,
-                    changed_by_user_id=changed_by_user_id,
-                    action="UNASSIGNED",
-                    shift_name_snapshot=shift_label,
-                    role_name_snapshot=role_label,
-                    target_user_name=emp_label,
-                    actor_name=actor_label,
-                    old_value=f"user_id={old_sched.user_id}, role_id={old_sched.role_id}, shift_def_id={old_sched.shift_def_id}",
-                    new_value=None,
-                    summary=f"Usunięto: {emp_label} ({role_label}) ze zmiany {shift_label}",
-                ))
-        
-        # Handle linked Attendance and ShiftAuditLog records (set schedule_id to None) to avoid FK violation
-        existing_ids = [e.id for e in existing]
-        existing_map = {e.id: e for e in existing}
-        existing_str_map = {str(e.id): e for e in existing}
-        if existing_ids:
+        # 2. Compute and remove only deleted entries
+        removed_entries = [old_sched for key, old_sched in existing_by_key.items() if key not in new_by_key]
+        removed_ids = [e.id for e in removed_entries]
+        removed_map = {e.id: e for e in removed_entries}
+        removed_str_map = {str(e.id): e for e in removed_entries}
+        removed_events = [(e.id, e.user_id) for e in removed_entries if e.is_published]
+
+        for old_sched in removed_entries:
+            emp_obj = users_by_id.get(old_sched.user_id)
+            shift_obj = shifts_by_id.get(old_sched.shift_def_id)
+            role_obj = roles_by_id.get(old_sched.role_id) if old_sched.role_id else None
+            emp_label = emp_obj.full_name if emp_obj else str(old_sched.user_id)
+            shift_label = shift_obj.name if shift_obj else str(old_sched.shift_def_id)
+            role_label = role_obj.name if role_obj else "Pracownik"
+            self.session.add(ShiftAuditLog(
+                restaurant_id=self.tenant_id,
+                shift_id=str(old_sched.id),
+                schedule_id=None,
+                shift_def_id=old_sched.shift_def_id,
+                date=old_sched.date,
+                changed_by_user_id=changed_by_user_id,
+                action="UNASSIGNED",
+                shift_name_snapshot=shift_label,
+                role_name_snapshot=role_label,
+                target_user_name=emp_label,
+                actor_name=actor_label,
+                old_value=f"user_id={old_sched.user_id}, role_id={old_sched.role_id}, shift_def_id={old_sched.shift_def_id}",
+                new_value=None,
+                summary=f"Usunięto: {emp_label} ({role_label}) ze zmiany {shift_label}",
+            ))
+
+        if removed_ids:
             linked_attendances = self.session.exec(
-                select(Attendance).where(Attendance.schedule_id.in_(existing_ids))
+                select(Attendance).where(Attendance.schedule_id.in_(removed_ids))
             ).all()
             for att in linked_attendances:
                 att.schedule_id = None
                 self.session.add(att)
             linked_logs = self.session.exec(
                 select(ShiftAuditLog).where(
-                    (ShiftAuditLog.schedule_id.in_(existing_ids))
-                    | (ShiftAuditLog.shift_id.in_(list(existing_str_map.keys())))
+                    (ShiftAuditLog.schedule_id.in_(removed_ids))
+                    | (ShiftAuditLog.shift_id.in_(list(removed_str_map.keys())))
                 )
             ).all()
             for log_row in linked_logs:
                 sched_obj = (
-                    existing_map.get(log_row.schedule_id)
+                    removed_map.get(log_row.schedule_id)
                     if log_row.schedule_id
-                    else existing_str_map.get(log_row.shift_id)
+                    else removed_str_map.get(log_row.shift_id)
                 )
                 if sched_obj is not None:
                     if log_row.shift_def_id is None:
@@ -202,37 +203,78 @@ class SchedulerService:
                         log_row.date = sched_obj.date
                 log_row.schedule_id = None
                 self.session.add(log_row)
-            self.session.commit() # Commit updates to Attendance & ShiftAuditLog first
-            
-        # Published entries that are about to disappear must also vanish from Google Calendar
-        removed_events = [(e.id, e.user_id) for e in existing if e.is_published]
+            self.session.commit()  # Commit unlinks before deleting removed Schedule rows
 
-        for e in existing:
-            self.session.delete(e)
-        
-        # 2. Add new items
-        count = 0
-        new_entries = []
-        created_pairs = []
+        for old_sched in removed_entries:
+            self.session.delete(old_sched)
+
+        # 3. Diff-apply unchanged, role-changed, and newly added items
         is_published = getattr(batch, 'is_published', False)
-        for item in batch.items:
-            new_sched = Schedule(
-                date=item.date,
-                shift_def_id=item.shift_def_id,
-                user_id=item.user_id,
-                role_id=item.role_id,
-                is_published=is_published
-            )
-            self.session.add(new_sched)
-            created_pairs.append((new_sched, item))
-            new_entries.append((new_sched.id, new_sched.user_id, is_published))
-            count += 1
+        added_count = 0
+        role_changed_count = 0
+        unchanged_count = 0
+        sync_entries: List[Tuple[UUID, UUID, bool]] = []
+        created_pairs = []
+
+        for key, item in new_by_key.items():
+            if key in existing_by_key:
+                old_sched = existing_by_key[key]
+                if old_sched.role_id == item.role_id:
+                    # Unchanged: keep row and its existing is_published state
+                    if is_published and not old_sched.is_published:
+                        old_sched.is_published = True
+                        self.session.add(old_sched)
+                        sync_entries.append((old_sched.id, old_sched.user_id, True))
+                    unchanged_count += 1
+                else:
+                    old_role_id = old_sched.role_id
+                    old_sched.role_id = item.role_id
+                    old_sched.is_published = is_published
+                    self.session.add(old_sched)
+
+                    emp_obj = users_by_id.get(old_sched.user_id)
+                    shift_obj = shifts_by_id.get(old_sched.shift_def_id)
+                    role_obj = roles_by_id.get(item.role_id) if item.role_id else None
+                    old_role_obj = roles_by_id.get(old_role_id) if old_role_id else None
+                    emp_label = emp_obj.full_name if emp_obj else str(old_sched.user_id)
+                    shift_label = shift_obj.name if shift_obj else str(old_sched.shift_def_id)
+                    role_label = role_obj.name if role_obj else "Pracownik"
+                    old_role_label = old_role_obj.name if old_role_obj else str(old_role_id)
+
+                    self.session.add(ShiftAuditLog(
+                        restaurant_id=self.tenant_id,
+                        shift_id=str(old_sched.id),
+                        schedule_id=old_sched.id,
+                        shift_def_id=old_sched.shift_def_id,
+                        date=old_sched.date,
+                        changed_by_user_id=changed_by_user_id,
+                        action="ASSIGNED",
+                        shift_name_snapshot=shift_label,
+                        role_name_snapshot=role_label,
+                        target_user_name=emp_label,
+                        actor_name=actor_label,
+                        old_value=f"user_id={old_sched.user_id}, role_id={old_role_id}, shift_def_id={old_sched.shift_def_id}",
+                        new_value=f"user_id={old_sched.user_id}, role_id={item.role_id}, shift_def_id={old_sched.shift_def_id}",
+                        summary=f"Zmieniono: {emp_label} ({role_label}) na zmianę {shift_label} (poprzednio rola: {old_role_label})",
+                    ))
+                    if is_published:
+                        sync_entries.append((old_sched.id, old_sched.user_id, True))
+                    role_changed_count += 1
+            else:
+                new_sched = Schedule(
+                    date=item.date,
+                    shift_def_id=item.shift_def_id,
+                    user_id=item.user_id,
+                    role_id=item.role_id,
+                    is_published=is_published
+                )
+                self.session.add(new_sched)
+                created_pairs.append((new_sched, item))
+                added_count += 1
 
         self.session.flush()
 
-        # Log ASSIGNED for newly added or role-changed entries
         for new_sched, item in created_pairs:
-            key = (item.date, item.shift_def_id, item.user_id)
             emp_obj = users_by_id.get(new_sched.user_id)
             shift_obj = shifts_by_id.get(new_sched.shift_def_id)
             role_obj = roles_by_id.get(new_sched.role_id) if new_sched.role_id else None
@@ -240,57 +282,41 @@ class SchedulerService:
             shift_label = shift_obj.name if shift_obj else str(new_sched.shift_def_id)
             role_label = role_obj.name if role_obj else "Pracownik"
 
-            if key not in existing_by_key:
-                self.session.add(ShiftAuditLog(
-                    restaurant_id=self.tenant_id,
-                    shift_id=str(new_sched.id),
-                    schedule_id=new_sched.id,
-                    shift_def_id=new_sched.shift_def_id,
-                    date=new_sched.date,
-                    changed_by_user_id=changed_by_user_id,
-                    action="ASSIGNED",
-                    shift_name_snapshot=shift_label,
-                    role_name_snapshot=role_label,
-                    target_user_name=emp_label,
-                    actor_name=actor_label,
-                    old_value=None,
-                    new_value=f"user_id={new_sched.user_id}, role_id={new_sched.role_id}, shift_def_id={new_sched.shift_def_id}",
-                    summary=f"Dodano: {emp_label} ({role_label}) na zmianę {shift_label}",
-                ))
-            elif existing_by_key[key].role_id != item.role_id:
-                old_sched = existing_by_key[key]
-                old_role_obj = roles_by_id.get(old_sched.role_id) if old_sched.role_id else None
-                old_role_label = old_role_obj.name if old_role_obj else str(old_sched.role_id)
-                self.session.add(ShiftAuditLog(
-                    restaurant_id=self.tenant_id,
-                    shift_id=str(new_sched.id),
-                    schedule_id=new_sched.id,
-                    shift_def_id=new_sched.shift_def_id,
-                    date=new_sched.date,
-                    changed_by_user_id=changed_by_user_id,
-                    action="ASSIGNED",
-                    shift_name_snapshot=shift_label,
-                    role_name_snapshot=role_label,
-                    target_user_name=emp_label,
-                    actor_name=actor_label,
-                    old_value=f"user_id={old_sched.user_id}, role_id={old_sched.role_id}, shift_def_id={old_sched.shift_def_id}",
-                    new_value=f"user_id={new_sched.user_id}, role_id={new_sched.role_id}, shift_def_id={new_sched.shift_def_id}",
-                    summary=f"Zmieniono: {emp_label} ({role_label}) na zmianę {shift_label} (poprzednio rola: {old_role_label})",
-                ))
-        
+            self.session.add(ShiftAuditLog(
+                restaurant_id=self.tenant_id,
+                shift_id=str(new_sched.id),
+                schedule_id=new_sched.id,
+                shift_def_id=new_sched.shift_def_id,
+                date=new_sched.date,
+                changed_by_user_id=changed_by_user_id,
+                action="ASSIGNED",
+                shift_name_snapshot=shift_label,
+                role_name_snapshot=role_label,
+                target_user_name=emp_label,
+                actor_name=actor_label,
+                old_value=None,
+                new_value=f"user_id={new_sched.user_id}, role_id={new_sched.role_id}, shift_def_id={new_sched.shift_def_id}",
+                summary=f"Dodano: {emp_label} ({role_label}) na zmianę {shift_label}",
+            ))
+            if is_published:
+                sync_entries.append((new_sched.id, new_sched.user_id, True))
+
+        count = len(new_by_key)
         self.session.commit()
 
-        # Google Calendar: drop stale events, create new ones (own session, primitive args only)
+        # Google Calendar: drop stale events, sync added/changed/newly-published ones
         from .google_calendar_service import enqueue, delete_event_task, sync_schedule_task
         for sched_id, user_id in removed_events:
             enqueue(background_tasks, delete_event_task, sched_id, user_id, self.tenant_id)
-        for sched_id, user_id, pub in new_entries:
+        for sched_id, user_id, pub in sync_entries:
             if pub:
                 enqueue(background_tasks, sync_schedule_task, sched_id, user_id, self.tenant_id)
 
         logger.info(
             f"[SCHEDULE] Zapisano partię grafiku od {batch.start_date} do {batch.end_date}. "
-            f"Utworzono {count} pozycji (publikacja: {is_published}) [tenant:{self.tenant_id}]."
+            f"Pozycje: {count} (dodane: {added_count}, usunięte: {len(removed_entries)}, "
+            f"zmienione role: {role_changed_count}, bez zmian: {unchanged_count}, publikacja: {is_published}) "
+            f"[tenant:{self.tenant_id}]."
         )
         log_event(
             "SCHEDULE",
@@ -298,8 +324,13 @@ class SchedulerService:
             {
                 "zakres": f"{batch.start_date} - {batch.end_date}",
                 "liczba_zmian": count,
+                "dodane": added_count,
+                "usuniete": len(removed_entries),
+                "zmienione_role": role_changed_count,
+                "bez_zmian": unchanged_count,
                 "opublikowany": is_published,
             },
+            actor=actor_user,
             tenant_id=self.tenant_id,
         )
         return count
@@ -594,6 +625,7 @@ class SchedulerService:
             User.tenant_id == self.tenant_id
         )
         schedules = self.session.exec(query).all()
+        had_already_published = any(s.is_published for s in schedules)
         
         # Track which users get published schedules to notify them
         published_user_ids = set()
@@ -628,8 +660,12 @@ class SchedulerService:
             push_svc = PushService(self.session)
             
         for u_id in published_user_ids:
-            title = "Nowy grafik opublikowany"
-            body = f"Twój grafik na okres {start_date} - {end_date} został opublikowany."
+            if had_already_published:
+                title = "Zaktualizowano grafik"
+                body = f"Twój grafik na okres {start_date} - {end_date} został zaktualizowany."
+            else:
+                title = "Nowy grafik opublikowany"
+                body = f"Twój grafik na okres {start_date} - {end_date} został opublikowany."
             notif = Notification(
                 user_id=u_id,
                 title=title,
@@ -644,15 +680,14 @@ class SchedulerService:
 
         self.session.commit()
 
-        # Sync to Google Calendar AFTER commit, in the background, with its own session
+        # Sync to Google Calendar AFTER commit, only for users with newly published changes
         from .google_calendar_service import enqueue, sync_user_range_task
-        all_published_user_ids = set(s.user_id for s in schedules if s.is_published)
-        for u_id in all_published_user_ids:
+        for u_id in published_user_ids:
             enqueue(background_tasks, sync_user_range_task, u_id, self.tenant_id, start_date, end_date)
 
         logger.info(
             f"[SCHEDULE] Opublikowano grafik na okres {start_date} - {end_date}. "
-            f"Nowo opublikowanych zmian: {count}, powiadomiono pracowników: {len(published_user_ids)}, synchronizacja kalendarzy: {len(all_published_user_ids)} [tenant:{self.tenant_id}]."
+            f"Nowo opublikowanych zmian: {count}, powiadomiono pracowników: {len(published_user_ids)}, synchronizacja kalendarzy: {len(published_user_ids)} [tenant:{self.tenant_id}]."
         )
         actor_user = self.session.get(User, changed_by_user_id) if changed_by_user_id else None
         log_event(
