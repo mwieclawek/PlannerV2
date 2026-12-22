@@ -46,6 +46,7 @@
 - Customowe dialogi: `EmployeeDetailDialog`, `NotificationDialog`, `BugReportDialog`, `HelpDialog`, `QrConfigDialog`
 
 ### Banery i Powiadomienia
+- **`AppToast`** (`frontend/lib/utils/app_toast.dart`) — nakładkowe powiadomienia wyświetlane u góry ekranu (warianty `success`, `error`, `warning`, `info`), z automatycznym zastępowaniem poprzedniego toastu i gestem odrzucenia, dzięki czemu nie zasłaniają dolnego przycisku „Zapisz” ani nawigacji.
 - `MaterialBanner` (`ScaffoldMessenger`) — wyrazisty baner u góry ekranu dla powiadomień pierwszoplanowych (Foreground Push), z przyciskiem zamknięcia i automatycznym wygaszaniem po 6 sekundach.
 - `SnackBar` — komunikaty statusu, błędy sieciowe (floating, 4–5 sekund).
 - Baner uprawnień Web Push — wbudowany w okno dialogowe `NotificationBell`, prezentujący stan uprawnień (aktywne, oczekujące na akceptację, zablokowane) z przyciskiem aktywacji.
@@ -59,12 +60,14 @@
 
 ## Ekrany
 
+### Start PWA (`#pwa-splash` / `/splash`)
+- Statyczny ekran `#pwa-splash` w `web/index.html` spójny z `SplashScreen` (`/splash`) zapobiega mignięciu ekranu logowania podczas startu PWA.
+- Zamyka się po `flutter-first-frame` lub wykryciu `flutter-view` / `flt-glass-pane` (`MutationObserver`), a po 12s bez zamontowania Fluttera pokazuje komunikat z przyciskiem **„Odśwież stronę”**.
+
 ### Login (`/login`)
 - Logo aplikacji (widget `AppLogo`)
-- Obsługa architektury Multi-Tenancy (wielodostępność):
-  - Logowanie za pomocą unikalnego adresu e-mail i hasła LUB
-  - Logowanie za pomocą nazwy użytkownika (username), kodu lokalu (slug) i hasła
-- Pola formularza: Kod restauracji (Login ID), Login lub Email, Hasło
+- Logowanie wyłącznie za pomocą globalnie unikalnego adresu e-mail i hasła (pole kodu restauracji / slug zostało usunięte)
+- Pola formularza: Email, Hasło, przełącznik „Nie wylogowuj mnie”
 - Wskazówki autouzupełniania (`AutofillGroup`) dla menedżerów haseł
 - Przycisk: Zaloguj
 
@@ -123,7 +126,7 @@ Pasek nawigacyjny z zakładkami:
 - Wymagania kadrowe per dzień / zmiana / rola
 - Tryb szkicu (Draft): generowanie bez natychmiastowego zapisu
 - Ostrzeżenia o 11-godzinnym odpoczynku dobowym, brakach kadrowych oraz nadgodzinach (`Nadgodziny: {userName} (+Xh)` z `Tooltip` dla `OVER_TARGET_WARNING`)
-- Przyciski akcji: Generuj, Zapisz, Opublikuj, **Historia zmian tygodnia**
+- Przyciski akcji: Generuj, Zapisz, Opublikuj, **Eksportuj PDF**, **Historia zmian tygodnia**
 - **Historia zmiany (per slot)**: Ikona `Icons.history_rounded` w prawym górnym rogu każdej komórki zmiany otwierająca modal **„Historia zmiany ({Data} – {Nazwa zmiany})”** z kolorystycznymi badge'ami operacji (`PRZYPISANIE` – zielony, `USUNIĘCIE` – czerwony, `WYMIANA` – fioletowy, `ODDANIE` – indygo, `PUBLIKACJA` – morski)
 - **Panele analityczne**: Rozwijany panel „Analityka i Predykcja WFM”, pasek „Symulator Kosztu Tygodnia (Live Labor Cost)” oraz sekcja wyjaśniająca „Jak to działa?” (`SolverExplanation`)
 
@@ -142,11 +145,16 @@ Pasek nawigacyjny z zakładkami:
 - Sekcja Role: lista stanowisk, kolory
 - Sekcja Zmiany: godziny rozpoczęcia i zakończenia, powiązanie z konkretnymi rolami
 - Sekcja Restauracja: dane lokalu, godziny otwarcia
+- Sekcja Dyspozycyjność: dzień i godzina deadline'u, włącznik automatycznych przypomnień, wyprzedzenie godzinowe i kanał wysyłki
 
 #### Attendance Approval Tab (Obecności)
-- Filtry: zakres dat, status (PENDING / CONFIRMED / REJECTED)
+- Filtry: zakres dat, status (`PENDING` / `CONFIRMED` / `REJECTED`), **Pracownik** (w tym nieaktywni), **Sortowanie** (data, pracownik A–Z/Z–A, status) oraz szybki reset filtrów
 - Lista ewidencji czasu pracy z przyciskami zatwierdzenia i odrzucenia
-- Ręczne dodawanie wpisów i eksport raportu PDF
+- Ręczne dodawanie wpisów i spolonizowany eksport raportu PDF (UTF-8 PL, zgodny z aktywnymi filtrami i sortowaniem)
+
+#### Availability View Tab (Dostępność zespołu)
+- Rozwijany panel statusu złożenia dyspozycyjności (`X / Y złożonych`) i przycisk ręcznej wysyłki przypomnień
+- Karty dyspozycyjności pracowników na wybrany tydzień
 
 #### Giveaway Tab (Giełda Zmian)
 - Lista otwartych zgłoszeń oddania zmiany
@@ -188,7 +196,7 @@ Pasek nawigacyjny z zakładkami:
 |--------|------|
 | `NotificationBell` | Dzwonek powiadomień z licznikiem, dialogiem listy powiadomień i panelem uprawnień Web Push |
 | `AppLogo` | Logo systemu |
-| `AvailabilityGrid` | Siatka dostępności z oznaczeniem stanów |
+| `AvailabilityGrid` | Siatka dostępności z wielotygodniowym buforem draftów, zbiorczym zapisem i ochroną przed utratą zmian |
 | `ScheduleViewer` | Uniwersalna przeglądarka grafiku |
 | `BugReportDialog` | Formularz zgłaszania usterek do GitHub Issues |
 | `HelpDialog` | Panel pomocy i wskazówek |

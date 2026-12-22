@@ -28,7 +28,8 @@ backend/tests/
 ├── test_manager_dashboard.py      # Dashboard: dashboard-home, statystyki
 ├── test_manager_users.py          # Zarządzanie użytkownikami: email, tworzenie, update
 ├── test_superadmin.py             # Testy panelu Superadmina, izolacji Tenantów, logów systemowych i RBAC
-├── test_security_hardening.py     # Utwardzenie bezpieczeństwa: brak tokenów w odpowiedziach, ochrona eskalacji ról
+├── test_security_hardening.py     # Utwardzenie bezpieczeństwa: token_version, brak tokenów w odpowiedziach, ochrona eskalacji ról
+├── test_hardening_and_features.py # Hardening produkcji (export-ticket, rate limit, ENABLE_POS_MODULE, CSV), email-only login, PDF grafiku, deadline i przypomnienia
 ├── test_sprint_2026_10_20.py      # Moduł zamknięcia dnia, wymóg checklisty, ukrywanie tip poolingu
 ├── test_user_update.py            # Aktualizacja użytkownika: dane, cele, is_active
 ├── test_scheduler_unit.py         # Scheduler: generowanie, batch save, publish
@@ -47,7 +48,7 @@ backend/tests/
 | Moduł | Plik testowy | Zakres |
 |-------|-------------|--------|
 | Migracje | `test_alembic_migrations.py` | Integralność grafu Alembic, weryfikacja długości nazw rewizji (<= 32 znaki), ciągłość down_revision |
-| Auth | `test_auth_unit.py` | Hashowanie haseł, weryfikacja, tworzenie/walidacja JWT, dual-login (email vs username+slug), walidacja siły haseł |
+| Auth | `test_auth_unit.py` | Hashowanie haseł, weryfikacja, tworzenie/walidacja JWT, logowanie wyłącznie e-mailem, walidacja siły haseł |
 | API (podstawy) | `test_api.py` | Rejestracja, login, CRUD ról/zmian, generowanie grafiku |
 | Employee | `test_employee.py` | Dostępność, grafik, autoryzacja |
 | Manager (RBAC) | `test_manager_edge_cases.py` | Edge cases ról/zmian, kontrola dostępu, powiązanie zmian z rolami |
@@ -74,6 +75,7 @@ backend/tests/
 | Niezawodność Workerów & Pure Engines | `test_worker_reliability.py` | Kontrakty DTO (`SolverInputDTO`/`SolverResultDTO`), cykl życia `WorkerJob`, `recover_stale_jobs`, graceful shutdown, klasyfikacja wąskich gardeł, samoleczenie `pandas`, testy kontraktów `requirements/` |
 | Scenariusze Solvera & Rotacja Ról | `test_solver_logic_scenarios.py` | 15 przypadków: miękkie progresywne limity godzinowe, przełomy miesięcy, idempotentność MTD, 3-fazowa rotacja ról (Chi-kwadrat 1D epigraph, pamięć MTD, FT vs PT, cross-shift, granice tygodni, JSON round-trip) |
 | Inspektor Bazy Danych (Superadmin) | `test_sysadmin.py` | Metadane tabel, `resolve_fks`, maskowanie `[REDACTED]`, filtry/sortowanie/walidacja białych list, blokada 403 |
+| Hardening, PDF Grafiku & Deadline | `test_hardening_and_features.py` | `token_version`, `POST /manager/export-ticket`, `ENABLE_POS_MODULE=false`, neutralizacja CSV Formula Injection, walidacja tenanta w `update_availability`, email-only login, eksport PDF grafiku (`GET /manager/schedules/export/pdf`), status i przypomnienia dyspozycyjności (323 passed, 13 skipped POS) |
 
 ### Frontend (flutter test)
 
@@ -87,6 +89,8 @@ flutter test
 ```
 frontend/test/
 ├── api_error_handler_test.dart    # Testy ApiErrorHandler (walidacja haseł, mapowanie błędów Dio, Pydantic)
+├── availability_grid_test.dart    # Wielotygodniowy bufor draftów dyspozycyjności i zbiorczy zapis
+├── router_splash_test.dart        # Start PWA (/splash), przekierowanie do /login i odporność na 401/FCM
 ├── web_push_test.dart             # Testy WebNotificationHelper, PushService i VAPID
 ├── home_tab_test.dart             # Testy widoku domowego managera
 ├── my_schedule_test.dart          # Testy widoku grafiku pracownika (w tym widok całego zespołu)
@@ -101,11 +105,11 @@ frontend/test/
 ## Testy Manualne
 
 ### Scenariusz 1: Logowanie i Zarządzanie Kontem
-- [x] Zaloguj się jako manager (sprawdź dual-login: przez email lub username + Login ID / slug).
-- [x] Utwórz konto pracownika (zakładka Zespół -> +).
+- [x] Zaloguj się jako manager (wyłącznie przez e-mail i hasło, bez kodu lokalu).
+- [x] Utwórz konto pracownika (zakładka Zespół -> +, wymagany unikalny e-mail, automatyczny `username`).
 - [x] Dodaj i wyedytuj adres email pracownika.
 - [x] Przypisz pracownikowi rolę.
-- [x] Zaloguj się jako pracownik (przez przypisany email lub username + slug).
+- [x] Zaloguj się jako pracownik (wyłącznie przez przypisany e-mail).
 - [x] Dezaktywuj konto pracownika (jako manager).
 - [x] Sprawdź że dezaktywowany pracownik nie może się zalogować.
 
@@ -129,7 +133,10 @@ frontend/test/
 - [x] Pracownik rejestruje obecność (check-in/check-out).
 - [x] Manager widzi wpisy w zakładce Obecności.
 - [x] Manager zatwierdza/odrzuca.
-- [x] Eksport PDF.
+- [x] Filtr po pracowniku (w tym nieaktywnych) i sortowanie listy obecności.
+- [x] Spolonizowany eksport PDF obecności (polskie znaki UTF-8, `?ticket=`, zgodność z filtrami i sortowaniem).
+- [x] Eksport grafiku tygodniowego PDF („Eksportuj PDF”, `?ticket=`).
+- [x] Konfiguracja deadline'u dyspozycyjności i ręczna wysyłka przypomnień.
 
 ### Scenariusz 5: Oddawanie i Wymiana Zmian
 - [x] Pracownik oddaje zmianę na giełdę.

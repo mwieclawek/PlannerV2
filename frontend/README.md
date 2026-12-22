@@ -22,7 +22,7 @@ flutter run -d web-server --web-hostname=127.0.0.1 --web-port=5000 --dart-define
 | State Management | Riverpod (`flutter_riverpod`) |
 | Routing | GoRouter z przekierowaniami na bazie ról i modułów |
 | HTTP Client | Dio z interceptorami autoryzacji JWT |
-| Error Handling | `ApiErrorHandler` + `FriendlyDioException` (polska lokalizacja błędów, walidacja haseł) |
+| Error Handling | `ApiErrorHandler` + `FriendlyDioException` (polska lokalizacja błędów, walidacja haseł) + górne toasty `AppToast` |
 | Secure Storage | `flutter_secure_storage` (tokeny JWT) |
 | Config Storage | `shared_preferences` (adres backendu) |
 | UI Framework | Material 3 + Google Fonts (Outfit, Inter) |
@@ -34,7 +34,8 @@ flutter run -d web-server --web-hostname=127.0.0.1 --web-port=5000 --dart-define
 ## Moduły i Ekrany
 
 ### Logowanie i Setup
-- **Dual-Login**: Logowanie globalnym adresem e-mail LUB loginem z kodem lokalu (tenant slug).
+- **Logowanie wyłącznie e-mailem**: Logowanie globalnie unikalnym adresem e-mail i hasłem (usunięto pole kodu restauracji / slug).
+- **Start PWA bez mignięcia `/login`**: Ekran `#pwa-splash` (`web/index.html`) + `SplashScreen` (`/splash`) + cache sesji w `SharedPreferences`. Zamykanie splasha działa na `flutter-first-frame`, `MutationObserver` (`flutter-view` / `flt-glass-pane`) oraz 12-sekundowy fallback z przyciskiem odświeżenia. Inicjalizacja Firebase i obserwator Analytics są zabezpieczone timeoutami i obsługą błędów (blokada skryptów Firebase/Analytics nie blokuje startu), `ApiService` ma bezpieczne timeouty HTTP, a `PushService.unregisterOnLogout` nie blokuje przejścia do `/login`.
 - **Zarządzanie połączeniem**: Skanowanie kodu QR z adresem backendu lub ręczna konfiguracja.
 - **Autofill**: Wskazówki autouzupełniania dla menedżerów haseł przeglądarek.
 
@@ -48,15 +49,16 @@ flutter run -d web-server --web-hostname=127.0.0.1 --web-port=5000 --dart-define
 
 ### Manager Dashboard (zakładki)
 - **Home (`home_tab.dart`)**: Kalendarz dzienny z podglądem obsady, bezpośrednie prośby o wymianę zmian.
-- **Grafik (`scheduler_tab.dart`, `schedule_viewer.dart`)**: Generator CP-SAT (AMQP RPC), tryb szkicu (Draft), batch save, publikacja z powiadomieniami push, **Historia zmiany per slot** (`Icons.history_rounded` na każdej komórce), **Historia zmian tygodnia**, panel **Analityki i Predykcji WFM**, **Symulator Kosztu Tygodnia** oraz raport wyjaśniający decyzje solvera (`SolverExplanation`).
-- **Zespół (`team_tab.dart`, `employee_detail_dialog.dart`)**: Zarządzanie personelem, zestawienie **„Godziny w miesiącu”** (porównanie godzin przepracowanych i zaplanowanych dla całego zespołu lub wybranego pracownika w dowolnym miesiącu), edycja e-maili, przypisywanie ról, cele godzinowe/zmianowe, reset haseł.
-- **Ustawienia (`setup_tab.dart`)**: Konfiguracja stanowisk (ról), definicji zmian powiązanych z rolami, dane lokalu, strefy i stoliki POS, włączniki modułów (zamknięcie dnia, wymóg checklisty, ukrywanie tip poolingu).
-- **Obecności (`attendance_approval_tab.dart`)**: Zatwierdzanie ewidencji czasu pracy, eksport raportu PDF.
+- **Grafik (`scheduler_tab.dart`, `schedule_viewer.dart`)**: Generator CP-SAT (AMQP RPC), tryb szkicu (Draft), różnicowy batch save, selektywna publikacja z powiadomieniami push, **eksport grafiku tygodniowego do PDF** (`?ticket=`), **Historia zmiany per slot** (`Icons.history_rounded` na każdej komórce), **Historia zmian tygodnia**, panel **Analityki i Predykcji WFM**, **Symulator Kosztu Tygodnia** oraz raport wyjaśniający decyzje solvera (`SolverExplanation`).
+- **Zespół (`team_tab.dart`, `employee_detail_dialog.dart`)**: Zarządzanie personelem (wymagany unikalny e-mail, automatyczny `username`), zestawienie **„Godziny w miesiącu”** (porównanie godzin przepracowanych i zaplanowanych dla całego zespołu lub wybranego pracownika w dowolnym miesiącu), przypisywanie ról, cele godzinowe/zmianowe, reset haseł.
+- **Ustawienia (`setup_tab.dart`)**: Konfiguracja stanowisk (ról), definicji zmian powiązanych z rolami, dane lokalu, **deadline i przypomnienia o dyspozycyjności**, włączniki modułów (zamknięcie dnia, wymóg checklisty, ukrywanie tip poolingu).
+- **Obecności (`attendance_approval_tab.dart`)**: Zatwierdzanie ewidencji czasu pracy, **filtr po pracowniku i sortowanie**, spolonizowany eksport raportu PDF (`?ticket=`).
+- **Dostępność (`availability_view_tab.dart`)**: Podgląd dyspozycyjności zespołu, **status złożenia dyspozycyjności** i ręczna wysyłka przypomnień.
 - **Giełda (`giveaway_tab.dart`)**: Zarządzanie oddawanymi zmianami i sugerowane zastępstwa.
 
 ### Employee Dashboard (zakładki pracownicze)
 - **Mój Grafik (`my_schedule_screen.dart`)**: Opublikowane zmiany, przełącznik widoku całego zespołu, bezpośrednia wymiana zmian z uprawnionym współpracownikiem (A <-> B) z priorytetowym banerem na ekranie głównym.
-- **Dostępność (`AvailabilityViewTab`)**: Tygodniowy grid dyspozycji na zmiany zgodne ze stanowiskiem, wnioski urlopowe.
+- **Dostępność (`AvailabilityGrid`)**: Tygodniowy grid dyspozycji na zmiany zgodne ze stanowiskiem z **wielotygodniowym buforem draftów**, ostrzeżeniem przy wyjściu z zakładki, górnymi powiadomieniami `AppToast`, **paskiem terminu składania dyspozycyjności** oraz wnioskami urlopowymi.
 - **Obecność (`attendance_tab.dart`)**: Rejestracja check-in / check-out z domyślnymi godzinami z grafiku oraz opcjonalną weryfikacją checklisty lokalu.
 - **Giełda (`GiveawaysScreen`)**: Przegląd otwartych ofert i bezpieczne przejmowanie zmian bez konfliktów czasowych.
 

@@ -29,7 +29,8 @@ backend/tests/
 ├── test_google_calendar_sync.py   # Synchronizacja z Google Calendar
 ├── test_monthly_hours.py          # Zestawienie godzin przepracowanych i zaplanowanych w miesiącu
 ├── test_worker_reliability.py     # Cykl życia WorkerJob, recovery.py, graceful shutdown i telemetria CP-SAT
-└── test_alembic_migrations.py     # Walidacja spójności drzewa migracji Alembic (319 testów łącznie)
+├── test_hardening_and_features.py # Hardening (token_version, export-ticket, rate limit, ENABLE_POS_MODULE, CSV), email-only login, PDF grafiku, deadline i przypomnienia
+└── test_alembic_migrations.py     # Walidacja spójności drzewa migracji Alembic (323 passed, 13 skipped POS przy ENABLE_POS_MODULE=false)
 ```
 
 ## Uruchamianie
@@ -79,7 +80,8 @@ python -m pytest tests/ -v --junitxml=test-results/backend.xml
 - Weryfikacja poprawności hasła
 - Walidacja siły hasła (odrzucenie haseł krótszych niż 8 znaków, bez wielkiej litery lub bez cyfry)
 - Generowanie i walidacja tokenów JWT z identyfikatorem `tenant_id`
-- Logowanie podwójne: email lub username + tenant_slug
+- Logowanie wyłącznie adresem e-mail + hasłem (odrzucenie samego username / `X-Tenant-Slug`)
+- Inwalidacja tokenów po zmianie/resecie hasła (`token_version`) oraz bilety eksportu (`export-ticket`)
 
 ### API Basics (`test_api.py`)
 - Rejestracja personelu przez managera

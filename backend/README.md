@@ -15,24 +15,30 @@ backend/
 │   ├── auth_utils.py           # JWT creation/verification, password hashing, tenant context
 │   ├── tenant_context.py       # ContextVar z aktualnym tenant_id dla loggera
 │   ├── routers/
-│   │   ├── auth.py             # Login (Dual-login), /me, change-password
+│   │   ├── auth.py             # Login wyłącznie e-mailem, /refresh (20/min), /me, change-password (token_version)
 │   │   ├── superadmin.py       # Global panel API: tenanci, managerowie, logi systemowe
-│   │   ├── manager.py          # CRUD: role, zmiany, pracownicy, obecności, giveaway
+│   │   ├── manager.py          # CRUD: role, zmiany, pracownicy, obecności, eksporty (?ticket=), deadline/przypomnienia
 │   │   ├── employee.py         # Grafik, dostępność, obecność, giveaway, Google Calendar
-│   │   ├── scheduler.py        # Generowanie, batch save, publish, assignment
-│   │   ├── pos.py              # POS v2: strefy, stoły, menu, zamówienia, KDS sync, płatności
-│   │   ├── kitchen.py          # POS v1 (legacy): stoły, menu, zamówienia
+│   │   ├── scheduler.py        # Generowanie, diff-based batch save, selektywne publish, assignment
+│   │   ├── pos.py              # POS v2 (montowany tylko gdy ENABLE_POS_MODULE=true)
+│   │   ├── kitchen.py          # POS v1 legacy (montowany tylko gdy ENABLE_POS_MODULE=true)
 │   │   ├── health.py           # Health check (DB + Alembic migration status)
 │   │   ├── notifications.py    # Powiadomienia in-app + rejestracja urządzeń FCM
 │   │   └── bug_report.py       # Proxy do GitHub Issues API
+│   ├── utils/
+│   │   ├── pdf_fonts.py        # Rejestracja czcionek TrueType UTF-8 PL dla ReportLab
+│   │   └── username_utils.py   # Automatyczne generowanie unikalnego username z e-maila
 │   └── services/
 │       ├── solver.py           # OR-Tools CP-SAT constraint solver
 │       ├── log_service.py      # Agregacja, filtrowanie i inspekcja logów systemowych
 │       ├── pos_service.py      # POS v2 logika biznesowa
 │       ├── kds_service.py      # KDS: monotonic sync + pacing engine
 │       ├── manager_service.py  # Logika biznesowa managera
-│       ├── employee_service.py # Logika biznesowa pracownika
-│       ├── scheduler_service.py # Operacje na grafiku i audyt slotów (ShiftAuditLog)
+│       ├── employee_service.py # Logika biznesowa pracownika (z walidacją tenanta)
+│       ├── scheduler_service.py # Diff-based save_batch, selektywna publikacja i ShiftAuditLog
+│       ├── schedule_pdf_service.py # Eksport grafiku tygodniowego PDF (UTF-8 PL)
+│       ├── availability_reminder_service.py # Deadline i przypomnienia o dyspozycyjności
+│       ├── operations_service.py # Checklisty, HACCP PDF (UTF-8 PL), Payroll PDF/CSV (anti-formula injection)
 │       ├── rabbitmq_service.py  # Klient AMQP (aio-pika, kolejki trwałe, RPC)
 │       ├── wfm_prediction_service.py # Prognozy obłożenia i analityka WFM
 │       └── push_service.py     # Firebase Cloud Messaging (Android, iOS, Web)
@@ -41,8 +47,8 @@ backend/
 │       ├── wfm_analytics_worker.py # Worker analityczny i predykcyjny WFM
 │       ├── recovery.py         # Automatyczne odzyskiwanie zawieszonych zadań (WorkerJob)
 │       └── smoke_check.py      # Diagnostyka kontenerowa i E2E RabbitMQ RPC
-├── alembic/                    # Migracje bazy danych
-├── tests/                      # Zestaw testów automatycznych (319 testów pytest)
+├── alembic/                    # Migracje bazy danych (m.in. 20261221_hardening_deadline)
+├── tests/                      # Zestaw testów automatycznych (323 passed, 13 skipped POS przy ENABLE_POS_MODULE=false)
 ├── seed_test_data.py           # Generator danych testowych
 ├── reset_db_alembic.py         # Reset bazy + migracje
 ├── requirements/               # Modularne zależności (base.txt, api.txt, worker.txt)
@@ -76,7 +82,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
 > **Domyślne dane logowania po seedzie**:
 > - Superadmin / Manager: `manager@default.pl` / `Manager123`
-> - Pracownicy testowi: `anna`, `piotr`, `tomasz` / `Employee123`
+> - Pracownicy testowi: `anna@default.pl`, `piotr@default.pl`, `tomasz@default.pl` / `Employee123`
 > Wszystkie hasła podlegają regułom złożoności: min. 8 znaków, 1 wielka litera, 1 cyfra.
 
 ### Docker
@@ -125,10 +131,11 @@ OR-Tools CP-SAT solver z regułami:
 ### Auth (`/auth`)
 | Metoda | Endpoint | Opis |
 |--------|----------|------|
-| `POST` | `/auth/token` | Logowanie (Dual-login: email lub username+tenant_slug) |
+| `POST` | `/auth/token` | Logowanie wyłącznie e-mailem + hasłem (brak `X-Tenant-Slug`) |
+| `POST` | `/auth/refresh` | Odświeżenie tokenu (`20/minute`, weryfikacja `token_version`) |
 | `POST` | `/auth/register` | Rejestracja pierwszego managera z kodem PIN |
 | `GET` | `/auth/me` | Dane zalogowanego użytkownika (tenant_id, role) |
-| `PUT` | `/auth/change-password` | Zmiana hasła (walidacja min. 8 znaków, 1 wielka litera, 1 cyfra) |
+| `PUT` | `/auth/change-password` | Zmiana hasła (inkrementuje `token_version`, zwraca nowe tokeny) |
 
 ### Superadmin (`/sysadmin`)
 | Metoda | Endpoint | Opis |
@@ -138,7 +145,7 @@ OR-Tools CP-SAT solver z regułami:
 | `PUT` | `/sysadmin/restaurants/{id}/status` | Aktywacja / dezaktywacja lokalu |
 | `POST` | `/sysadmin/restaurants/{id}/managers` | Tworzenie managera dla lokalu |
 | `GET` | `/sysadmin/users` | Wgląd w bazę wszystkich użytkowników w systemie |
-| `PUT` | `/sysadmin/users/{id}/reset-password` | Awaryjny reset hasła |
+| `PUT` | `/sysadmin/users/{id}/reset-password` | Awaryjny reset hasła (inkrementuje `token_version`) |
 
 ### Manager (`/manager`)
 | Metoda | Endpoint | Opis |
@@ -146,16 +153,26 @@ OR-Tools CP-SAT solver z regułami:
 | `CRUD` | `/manager/roles` | CRUD ról (stanowisk) |
 | `CRUD` | `/manager/shifts` | CRUD definicji zmian powiązanych z rolami |
 | `POST/GET` | `/manager/requirements` | Wymagania kadrowe |
-| `GET/POST` | `/manager/users` | Lista i tworzenie pracowników |
+| `GET/POST` | `/manager/users` | Lista i tworzenie pracowników (wymagany unikalny e-mail, automatyczny `username`) |
 | `PUT` | `/manager/users/{id}` | Aktualizacja danych pracownika (w tym email) |
 | `PUT` | `/manager/users/{id}/roles` | Przypisanie ról |
-| `PUT` | `/manager/users/{id}/reset-password` | Reset hasła pracownika |
+| `PUT` | `/manager/users/{id}/password` | Reset hasła pracownika (inkrementuje `token_version`) |
 | `GET` | `/manager/dashboard-home` | Dashboard (dzienne podsumowanie) |
-| `GET/PUT` | `/manager/config` | Konfiguracja restauracji |
-| `GET` | `/manager/attendance` | Ewidencja obecności (filtry: daty, status) |
+| `GET/PUT` | `/manager/config` | Konfiguracja restauracji (w tym deadline i przypomnienia dyspozycyjności) |
+| `GET` | `/manager/attendance` | Ewidencja obecności (filtry: daty, status, `user_id`, sortowanie `sort_by`, `sort_dir`) |
 | `PUT` | `/manager/attendance/{id}/confirm` | Zatwierdzenie obecności |
 | `PUT` | `/manager/attendance/{id}/reject` | Odrzucenie obecności |
-| `GET` | `/manager/attendance/export-pdf` | Eksport raportu PDF |
+| `POST` | `/manager/export-ticket` | Krótkotrwały bilet eksportu (TTL 60s) dla `?ticket=` |
+| `GET` | `/manager/attendance/export` | Spolonizowany eksport raportu PDF obecności (UTF-8 PL, filtry i sortowanie, `?ticket=`) |
+| `GET` | `/manager/schedules/export/pdf` | Eksport grafiku tygodniowego PDF (UTF-8 PL, `?ticket=`) |
+| `GET` | `/manager/availability/submission-status` | Status złożenia dyspozycyjności zespołu |
+| `POST` | `/manager/availability/remind` | Ręczna wysyłka przypomnień o dyspozycyjności |
+
+## Kluczowe Zmienne Środowiskowe Bezpieczeństwa
+- `APP_ENV` — ustawienie `prod`/`production` wyłącza `/docs`, `/redoc` i `/openapi.json`.
+- `ALLOWED_ORIGINS` — lista dozwolonych originów CORS.
+- `ENABLE_POS_MODULE` — domyślnie `false` (wyłącza montowanie routerów `pos` i `kitchen`).
+- `RABBITMQ_DEFAULT_USER`, `RABBITMQ_DEFAULT_PASS` — wymagane w `docker-compose.yml` (bez domyślnych haseł w repozytorium).
 
 ### Employee (`/employee`)
 | Metoda | Endpoint | Opis |

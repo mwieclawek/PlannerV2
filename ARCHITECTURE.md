@@ -175,7 +175,7 @@ erDiagram
     Tenant {
         int id PK
         string name
-        string slug UK "Kod logowania lokalu"
+        string slug UK "Identyfikator lokalu (Superadmin)"
         bool is_active
         datetime created_at
     }
@@ -384,14 +384,15 @@ erDiagram
 | Encja (Tabela) | Moduł (`app/models/`) | Klucz główny i obce | Przeznaczenie biznesowe |
 |----------------|-----------------------|---------------------|-------------------------|
 | `Tenant` | `tenant.py` | `id` (PK), `slug` (UK) | Instancja restauracji w architekturze Multi-Tenant. |
-| `RestaurantConfig` | `tenant.py` | `id` (PK), `tenant_id` (FK) | Ustawienia lokalu, flagi modułów (`require_checklists_for_attendance`, `enable_daily_closeout`, `enable_tip_pool`). |
-| `User` | `users.py` | `id` (UUID PK), `tenant_id` (FK) | Konto użytkownika (`SUPERADMIN`, `MANAGER`, `EMPLOYEE`), cele miesięczne (`target_hours_per_month`, `target_shifts_per_month`), stawka godzinowa. |
+| `RestaurantConfig` | `tenant.py` | `id` (PK), `tenant_id` (FK) | Ustawienia lokalu, **deadline i przypomnienia o dyspozycyjności** (`availability_deadline_day`, `availability_deadline_hour`, `availability_reminder_enabled`, `availability_reminder_hours_before`, `availability_reminder_channel`), flagi modułów (`require_checklists_for_attendance`, `enable_daily_closeout`, `enable_tip_pool`). |
+| `User` | `users.py` | `id` (UUID PK), `tenant_id` (FK) | Konto użytkownika (`SUPERADMIN`, `MANAGER`, `EMPLOYEE`), globalnie unikalny `email`, licznik `token_version` (`tv` w JWT do unieważniania sesji po zmianie/resecie hasła), cele miesięczne (`target_hours_per_month`, `target_shifts_per_month`), stawka godzinowa. |
 | `JobRole` | `users.py` | `id` (PK), `tenant_id` (FK) | Stanowisko pracy (np. Barista, Kelner, Kucharz) z przypisanym kolorem HEX. |
 | `ShiftDefinition` | `scheduling.py` | `id` (PK), `tenant_id` (FK) | Szablon zmiany z godzinami `start_time`–`end_time`, przerwą i przypisanymi rolami (`ShiftRoleLink`). |
 | `StaffingRequirement` | `scheduling.py` | `id` (PK), `shift_def_id`, `role_id` | Zapotrzebowanie kadrowe na dany dzień tygodnia lub konkretną datę. |
 | `Availability` | `scheduling.py` | `id` (PK), `user_id`, `shift_def_id` | Deklaracja dyspozycyjności pracownika (`PREFERRED`, `AVAILABLE`, `UNAVAILABLE`). |
 | `Schedule` | `scheduling.py` | `id` (UUID PK), `user_id`, `shift_def_id`, `role_id` | Przypisanie pracownika do zmiany (szkic `is_published=False` lub opublikowany `is_published=True`). |
 | `ShiftAuditLog` | `scheduling.py` | `id` (PK), `shift_def_id`, `date`, `schedule_id` (SET NULL) | Nieusuwalny dziennik audytowy zmian per slot (`ASSIGNED`, `UNASSIGNED`, `SWAPPED`, `REASSIGNED`, `WEEK_PUBLISHED`). |
+| `AvailabilityReminderLog` | `scheduling.py` | `id` (PK), `tenant_id`, `week_start`, `reminder_type` | Rejestr wysłanych automatycznych i ręcznych przypomnień o dyspozycyjności (zapobiega duplikatom; migracja `20261221_hardening_deadline`). |
 | `Attendance` | `operations.py` | `id` (UUID PK), `user_id`, `schedule_id` | Rzeczywisty czas pracy (`check_in`, `check_out`, `status=PENDING/CONFIRMED/REJECTED`) wykorzystywany do rozliczeń przepracowanych godzin. |
 | `WorkerJob` | `operations.py` | `job_id` (PK), `restaurant_id` | Rejestr zadań asynchronicznych RabbitMQ (`PENDING`, `PROCESSING`, `COMPLETED`, `FAILED`, `STALE`) z obsługą recovery. |
 | `WfmPrediction` | `operations.py` | `id` (PK), `restaurant_id`, `target_date` | Prognoza liczby gości i przychodów wygenerowana przez `analytics-worker`. |
@@ -480,9 +481,12 @@ System zapewnia pełną przejrzystość godzin pracy każdego członka zespołu 
 |--------|------|------------------|
 | `SolverService` | `app/services/solver.py` | **Pure Domain Engine (OR-Tools CP-SAT)**: przyjmuje `SolverInputDTO`, rozwiązuje problem harmonogramowania z twardymi i miękkimi więzami, klasyfikuje wąskie gardła (`_classify_bottleneck_reason`) i zwraca `SolverResultDTO` z pełną telemetrią i wyjaśnieniami decyzji (`DecisionExplanationDTO`). |
 | `WFMPredictionService` | `app/services/wfm_prediction_service.py` | **Pure Domain Engine**: przyjmuje `WfmPredictionInputDTO`, wylicza prognozy ruchu, przychodu oraz współczynniki popytu, zwracając `WfmPredictionOutputDTO`. |
-| `SchedulerService` | `app/services/scheduler_service.py` | Orkiestracja zapisu partii grafiku (`save_batch`), ręcznych przypisań, publikacji grafiku z wysyłką powiadomień Push oraz trwałego rejestrowania historii zmian w `ShiftAuditLog`. |
-| `ManagerService` | `app/services/manager_service.py` | Zarządzanie zespołem, rolami, zmianami, wymaganiami kadrowymi, obecnościami, urlopami oraz **miesięcznymi zestawieniami godzin przepracowanych i zaplanowanych**. |
-| `EmployeeService` | `app/services/employee_service.py` | Dyspozycyjność, indywidualny i zespołowy grafik pracy, rejestracja obecności, giełda zmian, wymiany bezpośrednie oraz synchronizacja Google Calendar OAuth 2.0. |
+| `SchedulerService` | `app/services/scheduler_service.py` | Różnicowy zapis partii grafiku (`save_batch` zachowujący `is_published` dla niezmienionych zmian), ręczne przypisania, selektywna publikacja grafiku z powiadomieniami Push i synchronizacją Google Calendar tylko dla zmienionych zmian (logowanie aktora) oraz trwały zapis w `ShiftAuditLog`. |
+| `SchedulePdfService` | `app/services/schedule_pdf_service.py` | Generowanie wydruku grafiku tygodniowego PDF („na lodówkę”) z pełnym wsparciem polskich znaków (`pdf_fonts.py`). |
+| `AvailabilityReminderService` | `app/services/availability_reminder_service.py` | Wyliczanie terminu składania dyspozycyjności, status złożenia przez zespół (`submission-status`) oraz automatyczne/ręczne przypomnienia rejestrowane w `AvailabilityReminderLog`. |
+| `PdfFonts & UsernameUtils` | `app/utils/pdf_fonts.py`, `app/utils/username_utils.py` | Wspólna rejestracja czcionek TrueType UTF-8 PL dla ReportLab (`fonts-dejavu-core` w `Dockerfile`) oraz automatyczne generowanie unikalnych `username` z adresu e-mail. |
+| `ManagerService` | `app/services/manager_service.py` | Zarządzanie zespołem (wymagany globalnie unikalny e-mail), rolami, zmianami, wymaganiami kadrowymi, obecnościami (wspólne filtrowanie i sortowanie dla widoku i PDF), urlopami oraz **miesięcznymi zestawieniami godzin przepracowanych i zaplanowanych**. |
+| `EmployeeService` | `app/services/employee_service.py` | Dyspozycyjność (z walidacją przynależności `shift_def_id` do tenanta), indywidualny i zespołowy grafik pracy, rejestracja obecności, giełda zmian, wymiany bezpośrednie oraz synchronizacja Google Calendar OAuth 2.0. |
 | `RabbitMQService` | `app/services/rabbitmq_service.py` | Asynchroniczny klient AMQP (`aio-pika`), trwałe kolejki zadań, bezstanowe wywołania RPC (`reply_to` + `correlation_id`). |
 | `SuperadminService` | `app/routers/superadmin.py` | Zarządzanie tenantami (restauracjami), kontami managerów oraz inspekcją logów wielodostępowych (`LogService` + `TenantLogFilter`). |
 | `PushService` | `app/services/push_service.py` | Wysyłka powiadomień Firebase Cloud Messaging na urządzenia Android, iOS oraz przeglądarki Web Push (PWA). |
@@ -492,16 +496,22 @@ System zapewnia pełną przejrzystość godzin pracy każdego członka zespołu 
 ## 9. Bezpieczeństwo, Logowanie i Wdrożenie Produkcyjne
 
 ### 9.1 Bezpieczeństwo i Obsługa Błędów
-- **Multi-Tenant JWT Auth**: Tokeny ważne 60 minut (`pbkdf2_sha256`), izolacja danych po `tenant_id`.
+- **Multi-Tenant JWT Auth (Email-Only) & `token_version`**: Logowanie wyłącznie przez globalnie unikalny adres e-mail i hasło (usunięto `X-Tenant-Slug` i logowanie samym `username`, usunięto hardcoded wyjątki na login). Tokeny JWT (`pbkdf2_sha256`, `tenant_id`, claim `tv`) są unieważniane natychmiast po zmianie lub resecie hasła przez inkrementację `User.token_version`.
+- **Krótkotrwałe bilety eksportu (`export-ticket`)**: Wszystkie eksporty PDF/CSV akceptują nagłówek `Authorization: Bearer` lub jednorazowy/krótkotrwały bilet `?ticket=` z `POST /manager/export-ticket` (`type="export"`, TTL `60s`) zamiast pełnego JWT w URL.
+- **Rate Limiting za proxy Nginx**: `get_client_ip()` w `app/main.py` odczytuje `X-Real-IP` / `X-Forwarded-For` dla `SlowAPI`; `POST /auth/refresh` ma limit `20/minute`.
+- **Ochrona modułów i dokumentacji API**: Dokumentacja OpenAPI (`/docs`, `/redoc`, `/openapi.json`) jest wyłączana przy `APP_ENV=prod|production`, a routery `pos` i `kitchen` są montowane wyłącznie przy `ENABLE_POS_MODULE=true` (domyślnie `false`).
+- **Ochrona eksportów i danych**: Czcionki TrueType UTF-8 PL (`pdf_fonts.py`) we wszystkich raportach PDF (obecności, lista płac, HACCP, grafik), neutralizacja CSV Formula Injection w eksporcie płac CSV oraz walidacja tenanta dla `shift_def_id` w `update_availability`.
+- **Nagłówki bezpieczeństwa Nginx**: `Content-Security-Policy` (zgodne z Flutter Web/CanvasKit, Firebase/FCM, Google Fonts, GA), `Strict-Transport-Security`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy` (jawnie powtórzone w blokach `location`). Usunięto publiczne bloki `/docs`, `/openapi.json` i `/kitchen`.
 - **Polityka Silnych Haseł**: Minimum 8 znaków, co najmniej 1 wielka litera i 1 cyfra (weryfikowane przez Pydantic i `ApiErrorHandler`).
-- **`ApiErrorHandler` & `FriendlyDioException`**: Przechwytywanie błędów Dio (400/401/403/404/409/422/500 oraz błędów sieciowych) i tłumaczenie ich na czytelne komunikaty w języku polskim.
+- **`ApiErrorHandler` & `AppToast`**: Przechwytywanie błędów Dio (400/401/403/404/409/422/500 oraz błędów sieciowych), tłumaczenie ich na język polski oraz wyświetlanie niezasłaniających przycisków górnych powiadomień `AppToast`.
+- **Odporność startu PWA**: `#pwa-splash` (`web/index.html`) + `/splash` + nieblokująca inicjalizacja Firebase (`5s` timeout, bez `rethrow`), zabezpieczony `FirebaseAnalyticsObserver`, `MutationObserver` + `12s` fallback, timeouty HTTP w `ApiService` (`connect 10s`, `receive 90s`, `/auth/me` i `/auth/refresh` `8s`) oraz bezpieczny `PushService.unregisterOnLogout`.
 - **Szyfrowanie Tokenów**: Tokeny OAuth Google Calendar szyfrowane kluczem Fernet (`ENCRYPTION_KEY`).
 
 ### 9.2 Konteneryzacja i Pipeline CI/CD (Blue-Green Deployment)
 Architektura produkcyjna obejmuje 6 współpracujących kontenerów w sieci `plannerv2-network`:
 1. `db` (`postgres:15`) — baza danych z wolumenem trwałym.
-2. `rabbitmq` (`rabbitmq:3-management-alpine`) — broker AMQP (`5672` wewnętrznie, `127.0.0.1:15672` PROD / `127.0.0.1:15673` DEV dla tunelu SSH).
-3. `backend` (`./backend/Dockerfile`, zależności `requirements/api.txt`) — serwer FastAPI z automatycznymi migracjami Alembic na starcie.
+2. `rabbitmq` (`rabbitmq:3-management-alpine`) — broker AMQP (port `5672` wyłącznie wewnątrz sieci Docker, niepublikowany na hoście; `127.0.0.1:15672` PROD / `127.0.0.1:15673` DEV dla tunelu SSH; wymagane zmienne `RABBITMQ_DEFAULT_USER` i `RABBITMQ_DEFAULT_PASS` bez hardcoded fallbacku).
+3. `backend` (`./backend/Dockerfile`, zależności `requirements/api.txt`, pakiet `fonts-dejavu-core`) — serwer FastAPI z automatycznymi migracjami Alembic i harmonogramem przypomnień o dyspozycyjności w `lifespan`.
 4. `solver-worker` (`./backend/Dockerfile.solver`, zależności `requirements/worker.txt`) — bezstanowy worker CP-SAT z obsługą graceful shutdown i `recovery.py`.
 5. `analytics-worker` (`./backend/Dockerfile`) — worker analityczny i predykcyjny WFM.
 6. `nginx` (`nginx:alpine`) — reverse proxy i serwer statyczny Flutter Web PWA (z nagłówkami `no-cache` dla `firebase-messaging-sw.js`).

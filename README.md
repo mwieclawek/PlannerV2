@@ -17,9 +17,9 @@
 ## Architektura Wielodostępna (Multi-Tenancy)
 
 System wspiera wiele restauracji na pojedynczej instancji (model Tenant):
-- Każda restauracja (Tenant) posiada własną nazwę oraz unikalny identyfikator logowania (`slug` / Login ID).
-- **Dual-Login**: Logowanie odbywa się poprzez globalnie unikalny adres `email` LUB kombinację `username` + `Login ID` (tenant_slug).
-- **Izolacja danych**: Modele bazy danych oraz payload tokenów JWT są zabezpieczone i odseparowane z użyciem `tenant_id`.
+- Każda restauracja (Tenant) posiada własną nazwę oraz unikalny identyfikator (`slug`, zarządzany przez Superadmina).
+- **Logowanie wyłącznie e-mailem**: Logowanie odbywa się wyłącznie za pomocą globalnie unikalnego adresu `email` oraz hasła (pole kodu restauracji / `X-Tenant-Slug` zostało usunięte). Pole `username` jest generowane automatycznie (`backend/app/utils/username_utils.py`) na potrzeby audytu i logów.
+- **Izolacja danych i bezpieczeństwo sesji**: Modele bazy danych oraz payload tokenów JWT są odseparowane z użyciem `tenant_id` i chronione licznikiem `token_version` (`tv` w JWT) unieważniającym stare sesje po zmianie lub resecie hasła.
 
 ---
 
@@ -40,15 +40,16 @@ System wspiera wiele restauracji na pojedynczej instancji (model Tenant):
 |-------|------|
 | **Dashboard** | Podgląd dziennego grafiku, kalendarz, statystyki zespołu. |
 | **Auto-Grafik** | Inteligentny generator OR-Tools CP-SAT w bezstanowym mikroserwisie `solver-worker` (AMQP RPC), tryb szkicu (Draft -> Save -> Publish), raport wyjaśniający decyzje solvera (`SolverExplanation`), predykcja popytu WFM (`WfmPrediction`), symulator kosztów pracy (*Live Labor Cost*) oraz ostrzeżenia kadrowe i kodeksowe (11h odpoczynku). |
-| **Edycja i Historia Grafiku** | Ręczne przypisanie/usunięcie pracowników, batch save, widok wymagań kadrowych, pełna **Historia zmian slotu** (`date` + `shift_def_id`) oraz **Historia zmian tygodnia** (`ShiftAuditLog`). |
-| **Zarządzanie zespołem** | Tworzenie kont, dodawanie i edycja adresów e-mail pracowników, przypisywanie ról, aktywacja/dezaktywacja, reset hasła, cele godzinowe/zmianowe. |
-| **Konfiguracja** | Role (stanowiska), definicje zmian z przypisaniem do konkretnych ról (Role-Based Shifts), wymagania kadrowe (globalne i per-datę), dane lokalu, godziny otwarcia, włączniki modułów (zamknięcie dnia, wymóg checklisty, ukrywanie kafelka tip poolingu). |
-| **Obecności** | Ewidencja czasu pracy, zatwierdzanie/odrzucanie, ręczne dodawanie, eksport PDF. |
-| **Operacje WFM** | Moduły operacyjne: checklisty otwarcia/zamknięcia, rejestr pomiarów HACCP i alerty korygujące, ewidencja płacowa (payroll) z maskowaniem danych wrażliwych, ogłoszenia pracownicze. |
+| **Edycja i Historia Grafiku** | Ręczne przypisanie/usunięcie pracowników, różnicowy batch save (zachowujący `is_published` niezmienionych zmian), selektywna publikacja z powiadomieniami wyłącznie dla zmienionych zmian i logowaniem aktora, **eksport grafiku tygodniowego do PDF** („do druku / na lodówkę”) oraz pełna **Historia zmian slotu** i **tygodnia** (`ShiftAuditLog`). |
+| **Zarządzanie zespołem** | Tworzenie kont z wymaganym, globalnie unikalnym e-mailem (automatyczny `username`), edycja adresów e-mail, przypisywanie ról, aktywacja/dezaktywacja, reset hasła (unieważniający stare sesje), cele godzinowe/zmianowe. |
+| **Konfiguracja** | Role (stanowiska), definicje zmian z przypisaniem do konkretnych ról (Role-Based Shifts), wymagania kadrowe (globalne i per-datę), dane lokalu, godziny otwarcia, **deadline i automatyczne przypomnienia o dyspozycyjności**, włączniki modułów (zamknięcie dnia, wymóg checklisty, ukrywanie kafelka tip poolingu). |
+| **Obecności** | Ewidencja czasu pracy, filtrowanie po pracowniku/statusie/datach i sortowanie, zatwierdzanie/odrzucanie, ręczne dodawanie, spolonizowany eksport PDF (UTF-8 PL). |
+| **Dostępność i Przypomnienia** | Podgląd dyspozycyjności zespołu, **status złożenia dyspozycyjności** (`GET /manager/availability/submission-status`) oraz ręczna/automatyczna wysyłka przypomnień (`POST /manager/availability/remind`). |
+| **Operacje WFM** | Moduły operacyjne: checklisty otwarcia/zamknięcia, rejestr pomiarów HACCP (eksport PDF UTF-8 PL) i alerty korygujące, ewidencja płacowa (payroll PDF/CSV z ochroną przed CSV Formula Injection), ogłoszenia pracownicze. |
 | **Giełda Zmian** | Zarządzanie prośbami o oddanie zmiany, sugerowane zastępstwa, przydzielanie/anulowanie. |
 | **Urlopy** | Przeglądanie wniosków urlopowych, zatwierdzanie/odrzucanie, widok kalendarza urlopów. |
 | **Podsumowania** | Miesięczne godziny i zmiany per pracownik, status dostępności. |
-| **POS** | Zarządzanie stołami restauracji, konfiguracja menu (kategorie dynamiczne, modyfikatory). |
+| **POS (opcjonalnie)** | Zarządzanie stołami restauracji i menu — **domyślnie wyłączone** za flagą `ENABLE_POS_MODULE=false`. |
 | **Zgłaszanie błędów** | Integracja z GitHub Issues. |
 
 ### Panel Pracownika
@@ -56,7 +57,7 @@ System wspiera wiele restauracji na pojedynczej instancji (model Tenant):
 | Moduł | Opis |
 |-------|------|
 | **Mój Grafik** | Kalendarz z opublikowanymi zmianami, lista współpracowników na zmianę, przełącznik widoku całego zespołu. |
-| **Dostępność** | Preferowany / Dostępny / Niedostępny — tygodniowy grid. Pracownicy widzą tylko zmiany relewantne dla przypisanych im ról. |
+| **Dostępność** | Preferowany / Dostępny / Niedostępny — tygodniowy grid z **wielotygodniowym buforem draftów** (zbiorczy zapis bez utraty zmian przy zmianie tygodnia), ostrzeżeniem przy wyjściu z zakładki oraz **paskiem terminu składania dyspozycyjności**. |
 | **Obecność** | Rejestracja check-in / check-out z domyślnymi godzinami z grafiku oraz opcjonalną weryfikacją checklisty lokalu. |
 | **Wymiana i oddawanie zmian** | Zgłoszenie oddania na giełdę, bezpośrednia wymiana zmian z uprawnionym współpracownikiem (A <-> B) z priorytetowym powiadomieniem na ekranie głównym. |
 | **Urlopy** | Składanie wniosków urlopowych, śledzenie statusu. |
@@ -89,15 +90,15 @@ System wspiera wiele restauracji na pojedynczej instancji (model Tenant):
 | Analytics Worker | Dedykowany kontener `analytics-worker` (`WfmPredictionService`, prognozy obłożenia i kosztów) |
 | Database | SQLite (dev) / PostgreSQL (prod) |
 | Migracje | Alembic (z testami integralności grafu rewizji) |
-| Auth | JWT (PyJWT) + pbkdf2_sha256 + Dual-Login |
-| Error Handling | ApiErrorHandler (ujednolicona obsługa Dio + reguły haseł) |
+| Auth | JWT (PyJWT) + `pbkdf2_sha256` + logowanie e-mailem + `token_version` + krótkotrwały bilet eksportu (`?ticket=`) |
+| Error Handling | `ApiErrorHandler` (ujednolicona obsługa Dio + reguły haseł) + górne powiadomienia `AppToast` |
 | Logging | RotatingFileHandler + TenantLogFilter (kontekst lokalu per zapytanie) |
-| KDS Sync | Monotonic weight state machine (offline-first batch) |
+| KDS Sync | Monotonic weight state machine (offline-first batch; moduł POS/KDS domyślnie wyłączony za `ENABLE_POS_MODULE=false`) |
 | Push Notifications | Firebase Cloud Messaging (Android/iOS) + Web Push (Service Worker + VAPID) |
 | Encryption | cryptography (Fernet) — tokeny Google Calendar |
-| PDF | ReportLab |
+| PDF | ReportLab + TrueType UTF-8 PL (`fonts-dejavu-core` + `pdf_fonts.py`) |
 | CI/CD | Jenkins + Docker (Blue-Green deployment + automated backups) |
-| Proxy | Nginx (reverse proxy + static files + nagłówki cache PWA) |
+| Proxy | Nginx (reverse proxy + CSP/HSTS/X-Frame-Options/nosniff/Referrer-Policy + nagłówki cache PWA; brak publicznych `/docs`, `/openapi.json`, `/kitchen`) |
 
 ---
 
@@ -142,18 +143,23 @@ PlannerV2/
 │   │   │   ├── manager.py         # CRUD zespołu, ról, zmian, obecności, urlopy
 │   │   │   ├── employee.py        # Grafik, dostępność, obecność, giełda, urlopy
 │   │   │   ├── scheduler.py       # Generowanie, save, publish, assignment
-│   │   │   ├── pos.py             # POS v2: strefy, stoły, menu, zamówienia, KDS sync
-│   │   │   ├── kitchen.py         # POS v1 (legacy): stoły, menu, zamówienia
+│   │   │   ├── pos.py             # POS v2 (montowany tylko gdy ENABLE_POS_MODULE=true)
+│   │   │   ├── kitchen.py         # POS v1 legacy (montowany tylko gdy ENABLE_POS_MODULE=true)
 │   │   │   ├── notifications.py   # Powiadomienia in-app + rejestracja FCM
 │   │   │   ├── health.py          # Health check z weryfikacją migracji
 │   │   │   └── bug_report.py      # Proxy do GitHub Issues API
+│   │   ├── utils/
+│   │   │   ├── pdf_fonts.py        # Rejestracja czcionek TrueType UTF-8 PL dla ReportLab
+│   │   │   └── username_utils.py   # Automatyczne generowanie unikalnego username z e-maila
 │   │   └── services/
 │   │       ├── solver.py           # OR-Tools constraint solver
 │   │       ├── pos_service.py      # POS v2 logika biznesowa
 │   │       ├── kds_service.py      # KDS: monotonic sync + pacing engine
 │   │       ├── manager_service.py  # Logika biznesowa managera
-│   │       ├── employee_service.py # Logika biznesowa pracownika
-│   │       ├── scheduler_service.py# Operacje na grafiku i audyt slotów (ShiftAuditLog)
+│   │       ├── employee_service.py # Logika biznesowa pracownika (z walidacją tenanta)
+│   │       ├── scheduler_service.py# Operacje na grafiku (diff-based save_batch, selektywna publikacja, ShiftAuditLog)
+│   │       ├── schedule_pdf_service.py # Eksport grafiku tygodniowego PDF (UTF-8 PL)
+│   │       ├── availability_reminder_service.py # Deadline i przypomnienia o dyspozycyjności
 │   │       ├── rabbitmq_service.py # Klient AMQP (aio-pika, kolejki trwałe, RPC)
 │   │       ├── wfm_prediction_service.py # Prognozy obłożenia i analityka WFM
 │   │       └── push_service.py     # Firebase Cloud Messaging
@@ -185,7 +191,7 @@ PlannerV2/
 │       ├── widgets/                # Reużywalne komponenty (w tym NotificationBell)
 │       ├── providers/              # Riverpod state management
 │       ├── services/               # ApiService (Dio), PushService, WebNotificationHelper
-│       ├── utils/                  # ApiErrorHandler, router, scaffold_messenger
+│       ├── utils/                  # ApiErrorHandler, AppToast, router (z ochroną Firebase), scaffold_messenger
 │       └── models/                 # Modele Dart
 ├── nginx/                          # Konfiguracja reverse proxy z regułami no-cache dla PWA
 ├── docker-compose.yml              # PostgreSQL + Backend + Nginx
@@ -216,10 +222,11 @@ PlannerV2/
 
 | Metoda | Endpoint | Opis |
 |--------|----------|------|
-| `POST` | `/auth/token` | Login (Dual-login: email lub username+tenant_slug) |
+| `POST` | `/auth/token` | Login wyłącznie przez adres `email` + hasło (brak `X-Tenant-Slug`) |
+| `POST` | `/auth/refresh` | Odświeżenie tokenu (rate limit `20/minute`, weryfikacja `token_version`) |
 | `POST` | `/auth/register` | Rejestracja globalnego administratora / menedżera |
 | `GET` | `/auth/me` | Dane zalogowanego użytkownika (z tenant_id i uprawnieniami) |
-| `PUT` | `/auth/change-password` | Zmiana hasła (walidacja min. 8 znaków, 1 wielka litera, 1 cyfra) |
+| `PUT` | `/auth/change-password` | Zmiana hasła (inkrementuje `token_version`, zwraca świeże tokeny) |
 
 ### Manager (`/manager`)
 
@@ -228,19 +235,23 @@ PlannerV2/
 | `CRUD` | `/manager/roles` | Role (stanowiska) |
 | `CRUD` | `/manager/shifts` | Definicje zmian (Role-Based Shifts) |
 | `GET/POST` | `/manager/requirements` | Wymagania kadrowe |
-| `GET/POST` | `/manager/users` | Lista / tworzenie pracowników (możliwość edycji e-maila) |
+| `GET/POST` | `/manager/users` | Lista / tworzenie pracowników (wymagany unikalny e-mail, automatyczny `username`) |
 | `PUT` | `/manager/users/{id}` | Aktualizacja użytkownika |
 | `PUT` | `/manager/users/{id}/roles` | Przypisanie ról |
-| `PUT` | `/manager/users/{id}/password` | Reset hasła pracownika |
+| `PUT` | `/manager/users/{id}/password` | Reset hasła pracownika (inkrementuje `token_version`) |
 | `GET` | `/manager/dashboard/home` | Dashboard z dziennym podglądem |
 | `GET` | `/manager/users/{id}/stats` | Statystyki pracownika (w tym godziny przepracowane i zaplanowane dla wybranego miesiąca `?month=&year=`) |
-| `GET/POST` | `/manager/config` | Konfiguracja restauracji |
-| `GET/POST` | `/manager/attendance` | Obecności (CRUD + filtrowanie) |
+| `GET/POST` | `/manager/config` | Konfiguracja restauracji (w tym deadline i przypomnienia o dyspozycyjności) |
+| `GET/POST` | `/manager/attendance` | Obecności (CRUD + filtry `user_id`, status, daty + sortowanie `sort_by`, `sort_dir`) |
 | `PUT` | `/manager/attendance/{id}/confirm` | Zatwierdzenie obecności |
 | `PUT` | `/manager/attendance/{id}/reject` | Odrzucenie obecności |
-| `GET` | `/manager/attendance/export` | Eksport PDF obecności |
+| `POST` | `/manager/export-ticket` | Krótkotrwały bilet eksportu (TTL 60s) używany jako `?ticket=` zamiast pełnego JWT w URL |
+| `GET` | `/manager/attendance/export` | Spolonizowany eksport PDF obecności (UTF-8 PL, zgodny z filtrami i sortowaniem, `?ticket=`) |
+| `GET` | `/manager/schedules/export/pdf` | Eksport grafiku tygodniowego PDF („do druku / na lodówkę”, `?ticket=`) |
 | `GET` | `/manager/employee-hours` | Zestawienie godzin miesięcznych zespołu (przepracowane `worked_hours`, zaplanowane `planned_hours`, cel `target_hours_per_month`) |
 | `GET` | `/manager/availability` | Dostępność wszystkich pracowników |
+| `GET` | `/manager/availability/submission-status` | Status złożenia dyspozycyjności przez zespół na wybrany tydzień |
+| `POST` | `/manager/availability/remind` | Ręczna wysyłka przypomnień o brakującej dyspozycyjności |
 | `GET` | `/manager/schedules/available-employees` | Dostępni na zmianę |
 | `GET/POST/DELETE` | `/manager/giveaways` | Giełda zmian (zarządzanie) |
 | `GET/POST` | `/manager/leave-requests` | Wnioski urlopowe (przeglądanie + zatwierdzanie) |
@@ -323,10 +334,13 @@ PlannerV2/
 | `GOOGLE_APPLICATION_CREDENTIALS` | Ścieżka do Firebase service account JSON | Opcjonalna |
 | `GITHUB_TOKEN` | Token do tworzenia Issues | Opcjonalna |
 | `GITHUB_REPO` | Repozytorium do Issues (format: `owner/repo`) | Opcjonalna |
-| `RABBITMQ_URL` | Adres brokera AMQP (np. `amqp://planner:planner_secret@rabbitmq:5672/`) | Wymagana dla workerów |
-| `RABBITMQ_DEFAULT_USER` | Domyślny użytkownik RabbitMQ (`planner`) | Opcjonalna |
-| `RABBITMQ_DEFAULT_PASS` | Domyślne hasło RabbitMQ (`planner_secret`) | Opcjonalna |
+| `RABBITMQ_URL` | Adres brokera AMQP (wymaga ustawienia w `.env`) | Wymagana dla workerów |
+| `RABBITMQ_DEFAULT_USER` | Użytkownik RabbitMQ (brak domyślnego fallbacku w `docker-compose.yml`) | Wymagana w Docker Compose |
+| `RABBITMQ_DEFAULT_PASS` | Hasło RabbitMQ (brak domyślnego fallbacku w `docker-compose.yml`) | Wymagana w Docker Compose |
 | `USE_ASYNC_WORKER` | Aktywacja asynchronicznego zlecania zadań przez RabbitMQ (`true`/`false`) | Opcjonalna |
+| `APP_ENV` | Środowisko (`development` / `production`); na `prod`/`production` wyłącza `/docs`, `/redoc`, `/openapi.json` | Zalecana |
+| `ALLOWED_ORIGINS` | Dozwolone originy CORS (rozdzielone przecinkiem) | Zalecana |
+| `ENABLE_POS_MODULE` | Włącza routery `pos` i `kitchen` (domyślnie `false`) | Opcjonalna |
 
 Dla frontendu Web dopuszczalna jest flaga kompilacji:
 `--dart-define=FCM_VAPID_KEY=twoj_klucz_vapid` (lub pobieranie z konfiguracji domyślnej).
@@ -339,10 +353,10 @@ Aplikacja wykorzystuje Jenkins do automatycznych wdrożeń:
 
 - **DEV**: Wdrażany automatycznie z gałęzi `main`.
 - **PROD**: Wdrażany automatycznie po utworzeniu taga wersji (np. `v2.2.7`).
-- **Monitoring Kolejek RabbitMQ**: Panel administracyjny RabbitMQ Management jest zbindowany na serwerze lokalnie (`127.0.0.1:15672:15672` dla PROD oraz `127.0.0.1:15673:15672` dla DEV). Dostęp przez tunel SSH:
+- **Monitoring Kolejek RabbitMQ**: Broker nie publikuje portu `5672` na hoście. Panel administracyjny RabbitMQ Management jest zbindowany wyłącznie lokalnie (`127.0.0.1:15672:15672` dla PROD oraz `127.0.0.1:15673:15672` dla DEV). Dostęp przez tunel SSH:
   ```bash
   ssh -L 15672:localhost:15672 root@<adres-serwera>
-  # Otwórz w przeglądarce: http://localhost:15672 (login: planner / hasło: planner_secret)
+  # Otwórz w przeglądarce: http://localhost:15672 (poświadczenia z RABBITMQ_DEFAULT_USER / RABBITMQ_DEFAULT_PASS)
   ```
 
 ```yaml

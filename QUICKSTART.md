@@ -2,11 +2,9 @@
 
 ## Nowa Architektura (Wielodostępność - Multi-Tenancy)
 
-System PlannerV2 został rozbudowany o obsługę **wielu restauracji na jednej instancji** (model Tenant):
-- Każda restauracja (Tenant) posiada swoją nazwę (`name`) oraz unikalny identyfikator logowania (`slug`, tzw. Login ID).
-- **Logowanie (Dual-login)**: Użytkownicy mogą logować się na dwa sposoby:
-  1. Za pomocą unikalnego, globalnego adresu `email` (i hasła).
-  2. Za pomocą nazwy użytkownika (`username`) podając jednocześnie identyfikator restauracji (`slug`) oraz hasło.
+System PlannerV2 obsługuje **wiele restauracji na jednej instancji** (model Tenant):
+- Każda restauracja (Tenant) posiada swoją nazwę (`name`) oraz unikalny identyfikator (`slug`, zarządzany przez Superadmina).
+- **Logowanie wyłącznie e-mailem**: Użytkownicy logują się za pomocą globalnie unikalnego adresu `email` i hasła (bez pola kodu restauracji). Pole `username` jest generowane automatycznie.
 
 ## Wymagania
 
@@ -46,11 +44,11 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 > **Superadmin / Pierwszy Manager**: `manager@default.pl` / hasło: `Manager123`
 > (Superadmin posiada również uprawnienia managera testowej restauracji).
 >
-> Pracownicy mogą logować się przypisanym emailem lub przez `username` + `Login ID` (tenant slug). Domyślne hasło pracowników testowych to `Employee123`.
+> Pracownicy logują się przypisanym adresem e-mail (np. `anna@default.pl`, `piotr@default.pl`, `tomasz@default.pl`). Domyślne hasło pracowników testowych to `Employee123`.
 > Wymagania dla haseł: minimum 8 znaków, co najmniej jedna wielka litera i jedna cyfra.
 
 Backend będzie dostępny pod: http://127.0.0.1:8000
-Dokumentacja API (Swagger): http://127.0.0.1:8000/docs
+Dokumentacja API (Swagger, tylko w trybie developerskim — wyłączona przy `APP_ENV=prod|production`): http://127.0.0.1:8000/docs
 
 ### 2. Frontend
 
@@ -95,13 +93,13 @@ Manager danej restauracji zarządza swoim lokalem:
 2. **Konfiguracja restauracji (Manager)**: 
    - Manager loguje się, tworzy Role (np. Kucharz, Kelner).
    - Tworzy definicje Zmian (np. "Poranna 08-16") i **przypisuje je do ról**.
-   - Manager zaprasza/tworzy pracowników, podając ich imię, `username`, opcjonalnie `email`, oraz przypisując im odpowiednie Role.
+   - Manager zaprasza/tworzy pracowników, podając ich imię, wymagany unikalny `email` (`username` generuje się automatycznie) oraz przypisując im odpowiednie Role.
 3. **Generowanie Grafiku**: 
    - Manager ustala wymagania kadrowe na konkretne dni.
    - Algorytm dopasowuje pracowników m.in. uwzględniając ich dostępność oraz wymagane role dla danych zmian.
    - Manager weryfikuje szkic (Draft), zapisuje i publikuje grafik.
 4. **Odbiór (Pracownik)**:
-   - Pracownik loguje się (przez email, lub slug + username) i widzi w swoim panelu zmiany przypisane wyłącznie do jego stanowisk.
+   - Pracownik loguje się adresem e-mail i widzi w swoim panelu zmiany przypisane wyłącznie do jego stanowisk.
    - Może włączyć powiadomienia push w oknie dialogowym dzwoneczka (dostępne również jako aplikacja PWA na iOS/Android).
 
 ## Docker (Produkcja)
@@ -119,7 +117,7 @@ docker-compose up -d
 Aplikacja będzie dostępna pod: http://localhost (port 80)
 - Nginx serwuje frontend z regułami no-cache dla service workerów i proxy'uje `/api` do backendu
 - PostgreSQL używany jest jako baza danych
-- **RabbitMQ (`rabbitmq:3-management-alpine`)** obsługuje kolejki zadań AMQP (`wfm.solver.requests`, `wfm.solver.results`, `wfm.analytics.tasks`), a panel administracyjny Management UI dostępny jest bezpiecznie na `127.0.0.1:15672` (przez tunel SSH: `ssh -L 15672:localhost:15672 root@<host>`, login: `planner` / `planner_secret`)
+- **RabbitMQ (`rabbitmq:3-management-alpine`)** obsługuje kolejki zadań AMQP (`wfm.solver.requests`, `wfm.solver.results`, `wfm.analytics.tasks`). Port `5672` nie jest publikowany na hoście, a panel Management UI jest dostępny wyłącznie lokalnie na `127.0.0.1:15672` (przez tunel SSH: `ssh -L 15672:localhost:15672 root@<host>`, poświadczenia z wymaganych zmiennych `RABBITMQ_DEFAULT_USER` / `RABBITMQ_DEFAULT_PASS` w `.env`)
 - **Bezstanowy `solver-worker` (`Dockerfile.solver`)** wykonuje obliczenia harmonogramu OR-Tools CP-SAT w izolowanym kontenerze (możliwość skalowania: `docker compose up -d --scale solver-worker=3`)
 - **Dedykowany `analytics-worker`** przelicza prognozy obłożenia i analitykę WFM w tle
 - Migracje Alembic uruchamiają się automatycznie przy starcie kontenerów
@@ -131,13 +129,18 @@ Aplikacja będzie dostępna pod: http://localhost (port 80)
 | `DATABASE_URL` | `sqlite:///./planner.db` | URL bazy danych |
 | `GITHUB_TOKEN` | (brak) | Token GitHub do zgłaszania bugów |
 | `SECRET_KEY` | (wbudowany) | Klucz JWT (zmienić w produkcji!) |
+| `RABBITMQ_DEFAULT_USER` | (wymagana w Docker) | Użytkownik RabbitMQ (bez hardcoded fallbacku) |
+| `RABBITMQ_DEFAULT_PASS` | (wymagana w Docker) | Hasło RabbitMQ (bez hardcoded fallbacku) |
+| `APP_ENV` | `production` (Compose) | Na `prod`/`production` wyłącza `/docs`, `/redoc`, `/openapi.json` |
+| `ALLOWED_ORIGINS` | (puste) | Lista dozwolonych originów CORS |
+| `ENABLE_POS_MODULE` | `false` | Włącza routery `pos` i `kitchen` |
 
 ## Rozwiązywanie Problemów
 
 | Problem | Rozwiązanie |
 |---------|-------------|
-| 401 Unauthorized | Token wygasł — wyloguj się i zaloguj ponownie |
-| Nieudane logowanie użytkownika | Sprawdź czy użyto poprawnego formatu (email lub username+slug restauracji) |
+| 401 Unauthorized | Token wygasł lub hasło zostało zmienione (`token_version`) — zaloguj się ponownie |
+| Nieudane logowanie użytkownika | Sprawdź poprawność adresu e-mail oraz hasła (logowanie nazwą użytkownika i kodem restauracji zostało usunięte) |
 | Błąd walidacji hasła | Hasło musi mieć co najmniej 8 znaków, 1 wielką literę i 1 cyfrę |
 | Pracownik nie widzi zmian | Zmiany (Role-Based Shifts) są przypisane do ról. Upewnij się, że pracownik posiada rolę powiązaną z daną zmianą |
 | Brak powiadomień w Safari iOS | Dodaj aplikację do ekranu początkowego (PWA Standalone) i kliknij „Włącz powiadomienia” w oknie dzwonka |

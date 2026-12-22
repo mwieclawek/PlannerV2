@@ -32,16 +32,15 @@ System rozróżnia trzy główne role:
 
 > **Ważne**: Samodzielna rejestracja użytkowników jest wyłączona. Konta w lokalu tworzy wyłącznie Manager lub Superadmin.
 
-### 1.2 Logowanie (Multi-Tenancy)
+### 1.2 Logowanie (Wyłącznie E-mail)
 
-System wspiera architekturę wielu restauracji (Tenantów) na pojedynczej instancji. Logowanie może odbywać się na dwa sposoby:
+System wspiera architekturę wielu restauracji (Tenantów) na pojedynczej instancji, a logowanie odbywa się wyłącznie w jeden, prosty sposób:
 
-1. **Logowanie adresem e-mail** — używasz swojego globalnie unikalnego adresu e-mail oraz hasła (identyfikator lokalu nie jest wymagany).
-2. **Logowanie nazwą użytkownika** — wpisujesz swój **Login** (username), **Hasło** oraz **Kod restauracji** (slug / Login ID).
+- **Logowanie adresem e-mail** — wpisujesz swój globalnie unikalny adres **Email** oraz **Hasło** (nie jest wymagany kod restauracji / slug).
 
 Kroki logowania:
 1. Otwórz aplikację w przeglądarce lub na urządzeniu mobilnym.
-2. Wypełnij odpowiednie pola formularza w zależności od wybranej metody.
+2. Wpisz swój adres e-mail oraz hasło.
 3. Kliknij **„Zaloguj"**.
 
 > **Wskazówka**: Jeśli aplikacja prosi o adres serwera, skontaktuj się z Managerem — może udostępnić parametry połączenia przez **kod QR** (przycisk QR w pasku aplikacji).
@@ -128,6 +127,7 @@ Definiują liczbę pracowników na danej zmianie dla konkretnej roli.
 - **Wymóg checklisty przy rejestracji obecności**: Przełącznik decydujący, czy pracownicy muszą potwierdzić wykonanie checklisty stanowiskowej podczas rejestracji wyjścia (check-out). Wyłączenie opcji sprawia, że okno checklisty nie jest wyświetlane.
 - **Moduł Zamknięcia Dnia (`enable_daily_closeout`)**: Aktywuje procedurę dziennego rozliczenia i zamykania dnia w lokalu.
 - **Pula Napiwków (Tip Pooling)**: Włączenie modułu rozliczania napiwków. W przypadku wyłączenia kafelek Tip Poolingu jest automatycznie ukrywany na pulpicie managera.
+- **Termin i przypomnienia o dyspozycyjności**: Możliwość ustawienia dnia tygodnia i godziny deadline'u składania dyspozycyjności, włączenia automatycznych przypomnień (`X` godzin przed terminem) oraz kanału wysyłki. Status zespołu oraz przycisk ręcznego wysłania przypomnień znajdują się w zakładce **Dostępność**.
 
 ---
 
@@ -149,8 +149,9 @@ Definiują liczbę pracowników na danej zmianie dla konkretnej roli.
 #### Edycja Ręczna i Publikacja
 - Kliknij **„+ Dodaj"** w komórce, aby ręcznie przypisać pracownika.
 - Kliknij na przypisanego pracownika, aby go usunąć lub zmienić obsadę.
-- **Zapisz zmiany**: Zapisuje grafik w bazie danych jako wersję roboczą.
-- **Opublikuj**: Publikuje grafik dla zespołu. Pracownicy natychmiast widzą swoje zmiany i otrzymują powiadomienie Push / Web Push. Publikacja zapisuje jeden zbiorczy wpis w historii zmian tygodnia.
+- **Zapisz zmiany**: Zapisuje grafik w bazie danych różnicowo (niezmienione już opublikowane zmiany zachowują swój status).
+- **Opublikuj**: Publikuje grafik dla zespołu i wysyła powiadomienia Push / Web Push oraz synchronizację Google Calendar wyłącznie dla faktycznie nowych lub zmienionych zmian. Publikacja zapisuje zbiorczy wpis w historii zmian tygodnia wraz z aktorem.
+- **Eksportuj PDF**: Generuje czytelną wersję grafiku tygodniowego do druku („na lodówkę”) z polskimi znakami (pobierany przez krótkotrwały bezpieczny bilet eksportu).
 
 #### Historia Zmian Grafiku (Slot i Tydzień)
 System przechowuje pełny ślad audytowy dla każdego slotu zmiany (`Data` + `Definicja zmiany`), niezależnie od tego, ile razy pracownicy byli przypisywani lub usuwani z danej zmiany:
@@ -170,7 +171,8 @@ Ewidencja i rozliczanie rzeczywistego czasu pracy:
 - **Zatwierdzanie obecności nieplanowanych**: Wpisy zarejestrowane przez pracowników poza grafikiem trafiają do statusu `PENDING` i wymagają zatwierdzenia lub odrzucenia przez Managera.
 - **Obecności planowane**: Wpisy zgodne z opublikowanym grafikiem uzyskują status `CONFIRMED` automatycznie.
 - **Ręczne dodanie obecności**: Umożliwia uzupełnienie ewidencji w przypadku zapomnienia przez pracownika.
-- **Eksport PDF**: Generuje oficjalny raport ewidencji czasu pracy z podsumowaniem godzin za wybrany okres.
+- **Filtrowanie po pracowniku i sortowanie**: Możesz filtrować wpisy obecności po wybranym pracowniku (również nieaktywnych), statusie i zakresie dat oraz sortować po dacie, pracowniku (A–Z / Z–A) lub statusie.
+- **Eksport PDF**: Generuje oficjalny, spolonizowany raport ewidencji czasu pracy z polskimi znakami (UTF-8) i podsumowaniem godzin, 1:1 zgodny z aktywnymi filtrami i sortowaniem.
 
 ---
 
@@ -184,7 +186,7 @@ Ewidencja i rozliczanie rzeczywistego czasu pracy:
 - **Sprawdzenie godzin w karcie pracownika**:
   - Kliknij wybranego pracownika na liście zespołu, aby otworzyć okno szczegółów.
   - W sekcji **„Godziny w wybranym miesiącu”** użyj przełącznika `< Miesiąc Rok >`, aby sprawdzić dokładną liczbę godzin przepracowanych, zaplanowanych oraz liczbę zmian w dowolnym miesiącu.
-- **Tworzenie konta**: Kliknij „+”, podaj imię i nazwisko, login, hasło (min. 8 znaków, 1 wielka litera, 1 cyfra) oraz adres e-mail.
+- **Tworzenie konta**: Kliknij „+”, podaj imię i nazwisko, wymagany unikalny **adres e-mail** oraz hasło (min. 8 znaków, 1 wielka litera, 1 cyfra). Login systemowy (`username`) generuje się automatycznie.
 - **Zarządzanie pracownikiem**:
   - Przypisywanie i zmiana ról (stanowisk)
   - Aktualizacja danych osobowych i adresu e-mail
@@ -221,13 +223,14 @@ Dolny pasek nawigacyjny pracownika zawiera zakładki:
 
 ### 3.2 Dostępność
 
-#### Deklaracja Dyspozycji
-1. Przejdź do wybranego tygodnia za pomocą strzałek.
-2. Na liście widoczne są wyłącznie zmiany przypisane do Twoich ról.
-3. Kliknij komórkę, aby wybrać stan:
+#### Deklaracja Dyspozycji (Wielotygodniowy Zapis)
+1. Nad siatką widoczny jest pasek z **terminem składania dyspozycyjności** (jeśli manager skonfigurował deadline).
+2. Przejdź do wybranego tygodnia za pomocą strzałek — niezapisane zmiany są zachowywane w **buforze dla każdego tygodnia osobno**, więc możesz płynnie zaznaczać dyspozycję w kilku tygodniach z rzędu bez utraty pracy.
+3. Na liście widoczne są wyłącznie zmiany przypisane do Twoich ról.
+4. Kliknij komórkę, aby wybrać stan:
    - **Dostępny (zielony)**: Mogę pracować na tej zmianie.
    - **Niedostępny (czerwony)**: Nie mogę pracować na tej zmianie.
-4. Kliknij **„Zapisz"**.
+5. Kliknij **„Zapisz zmiany"** (lub **„Zapisz wszystkie (N tyg.)"**), aby wysłać wszystkie tygodnie jednym kliknięciem. Potwierdzenia pojawiają się jako górne powiadomienie (`AppToast`) i nie zasłaniają przycisków. Przy próbie opuszczenia zakładki z niezapisanymi zmianami aplikacja wyświetli ostrzeżenie.
 
 > **Ważne**: Brak złożenia dyspozycji na dany tydzień skutkuje nieprzypisaniem do żadnej zmiany przez algorytm.
 
@@ -257,6 +260,8 @@ Dolny pasek nawigacyjny pracownika zawiera zakładki:
 ---
 
 ## 4. Moduł POS / Kitchen Display System (KDS)
+
+> **Uwaga:** Moduł POS / Kitchen jest **domyślnie wyłączony** za flagą środowiskową `ENABLE_POS_MODULE=false`. Poniższy opis dotyczy instancji z jawnie włączonym modułem.
 
 System obsługi sali i kuchni z obsługą pracy offline:
 
