@@ -1,3 +1,4 @@
+import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -11,6 +12,8 @@ class PushService {
   final ApiService _apiService;
   final Ref? _ref;
   final FirebaseMessaging? _customMessaging;
+
+  bool get _isFirebaseReady => _customMessaging != null || Firebase.apps.isNotEmpty;
 
   FirebaseMessaging get _messaging =>
       _customMessaging ?? FirebaseMessaging.instance;
@@ -112,6 +115,11 @@ class PushService {
   }
 
   Future<void> initialize() async {
+    if (!_isFirebaseReady) {
+      debugPrint('Firebase not initialized - skipping PushService.initialize');
+      return;
+    }
+
     // 1. Handle permissions and token registration
     try {
       if (kIsWeb) {
@@ -141,13 +149,21 @@ class PushService {
     }
 
     // 2. Listen to token refreshes
-    _messaging.onTokenRefresh.listen((newToken) {
-      debugPrint('FCM Token refreshed: $newToken');
-      _apiService.registerDeviceToken(newToken);
-    });
+    try {
+      _messaging.onTokenRefresh.listen((newToken) {
+        debugPrint('FCM Token refreshed: $newToken');
+        _apiService.registerDeviceToken(newToken);
+      });
+    } catch (e) {
+      debugPrint('Błąd nasłuchiwania odświeżenia tokena FCM: $e');
+    }
 
     // 3. Setup foreground message handler
-    _setupForegroundListener();
+    try {
+      _setupForegroundListener();
+    } catch (e) {
+      debugPrint('Błąd konfiguracji listenera powiadomień foreground: $e');
+    }
   }
 
   void _setupForegroundListener() {
@@ -242,12 +258,20 @@ class PushService {
   }
 
   Future<void> unregisterOnLogout() async {
+    if (!_isFirebaseReady) return;
+    if (kIsWeb &&
+        _customMessaging == null &&
+        WebNotificationHelper.instance.permissionStatus != 'granted') {
+      return;
+    }
     try {
-      final token = await _messaging.getToken(
-        vapidKey: kIsWeb ? _resolvedVapidKey : null,
-      );
+      final token = await _messaging
+          .getToken(vapidKey: kIsWeb ? _resolvedVapidKey : null)
+          .timeout(const Duration(seconds: 3));
       if (token != null) {
-        await _apiService.unregisterDeviceToken(token);
+        await _apiService
+            .unregisterDeviceToken(token)
+            .timeout(const Duration(seconds: 3));
       }
     } catch (e) {
       debugPrint('Błąd podczas usuwania tokena FCM: $e');

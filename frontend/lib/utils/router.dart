@@ -65,6 +65,17 @@ final routerListenableProvider = Provider<RouterNotifierListenable>((ref) {
   return RouterNotifierListenable(ref);
 });
 
+List<NavigatorObserver> _buildRouterObservers() {
+  try {
+    if (Firebase.apps.isNotEmpty) {
+      return [FirebaseAnalyticsObserver(analytics: FirebaseAnalytics.instance)];
+    }
+  } catch (e) {
+    debugPrint('FirebaseAnalyticsObserver disabled: $e');
+  }
+  return const [];
+}
+
 final routerProvider = Provider<GoRouter>((ref) {
   final routerListenable = ref.watch(routerListenableProvider);
   const bool posEnabled = kPosModuleDefaultEnabled;
@@ -72,10 +83,7 @@ final routerProvider = Provider<GoRouter>((ref) {
   return GoRouter(
     initialLocation: '/splash',
     refreshListenable: routerListenable,
-    observers: [
-      if (Firebase.apps.isNotEmpty)
-        FirebaseAnalyticsObserver(analytics: FirebaseAnalytics.instance),
-    ],
+    observers: _buildRouterObservers(),
     redirect: (context, state) {
       final configUrl = ref.read(configProvider);
       final isSetupRoute = state.matchedLocation == '/setup';

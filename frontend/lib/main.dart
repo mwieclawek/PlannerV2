@@ -29,18 +29,19 @@ void main() async {
           : dev_options.DefaultFirebaseOptions.currentPlatform;
 
   try {
-    await Firebase.initializeApp(options: firebaseOptions);
+    await Firebase.initializeApp(options: firebaseOptions)
+        .timeout(const Duration(seconds: 5));
   } catch (e) {
     if (e is FirebaseException && e.code == 'duplicate-app') {
       debugPrint('Firebase already initialized natively.');
     } else if (e.toString().contains('duplicate-app')) {
       debugPrint('Firebase already initialized natively.');
     } else {
-      rethrow;
+      debugPrint('Firebase initialization skipped/failed: $e');
     }
   }
 
-  if (!kIsWeb) {
+  if (!kIsWeb && Firebase.apps.isNotEmpty) {
     // Pass all uncaught "fatal" errors from the framework to Crashlytics
     FlutterError.onError = (errorDetails) {
       FirebaseCrashlytics.instance.recordFlutterFatalError(errorDetails);

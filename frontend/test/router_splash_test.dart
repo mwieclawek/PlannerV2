@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -206,4 +207,96 @@ void main() {
       container.dispose();
     },
   );
+
+  testWidgets(
+    'Unauthenticated initialAuthState redirects immediately to /login',
+    (tester) async {
+      final api = _DelayedApiService(loggedIn: false);
+
+      final container = ProviderContainer(
+        overrides: [
+          configProvider.overrideWith((ref) => _StaticConfigNotifier('http://test.local')),
+          apiServiceProvider.overrideWithValue(api),
+          pushServiceProvider.overrideWith((ref) => _StubPushService(api, ref)),
+          initialAuthStateProvider.overrideWithValue(
+            const InitialAuthState(hasToken: false, cachedUser: null),
+          ),
+        ],
+      );
+
+      final router = container.read(routerProvider);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.pump();
+      expect(router.routeInformationProvider.value.uri.path, equals('/login'));
+      expect(find.byType(LoginScreen), findsOneWidget);
+      expect(find.byType(SplashScreen), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      container.dispose();
+    },
+  );
+
+  testWidgets(
+    'Stale token with 401 transitions to /login even if unregisterOnLogout hangs',
+    (tester) async {
+      final api = _DelayedApiService(loggedIn: true);
+
+      final container = ProviderContainer(
+        overrides: [
+          configProvider.overrideWith((ref) => _StaticConfigNotifier('http://test.local')),
+          apiServiceProvider.overrideWithValue(api),
+          pushServiceProvider.overrideWith(
+            (ref) => _HangingUnregisterPushService(api, ref),
+          ),
+          initialAuthStateProvider.overrideWithValue(
+            const InitialAuthState(hasToken: true, cachedUser: null),
+          ),
+        ],
+      );
+
+      final router = container.read(routerProvider);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.pump();
+      expect(find.byType(SplashScreen), findsOneWidget);
+
+      final requestOptions = RequestOptions(path: '/auth/me');
+      api.meCompleter.completeError(
+        DioException(
+          requestOptions: requestOptions,
+          response: Response(requestOptions: requestOptions, statusCode: 401),
+          type: DioExceptionType.badResponse,
+        ),
+      );
+
+      await tester.pumpAndSettle();
+      expect(router.routeInformationProvider.value.uri.path, equals('/login'));
+      expect(find.byType(LoginScreen), findsOneWidget);
+      expect(find.byType(SplashScreen), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      container.dispose();
+    },
+  );
+}
+
+class _HangingUnregisterPushService extends PushService {
+  _HangingUnregisterPushService(super.api, super.ref);
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<void> unregisterOnLogout() => Completer<void>().future;
 }
