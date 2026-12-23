@@ -165,6 +165,25 @@ def _resolve_employee_month_context(
     return mtd_h, target_h
 
 
+def _uses_role_priority(emp: SolverEmployeeItem) -> bool:
+    """True when employee opted into explicit role priority order (disables 50/50 rotation for them)."""
+    return bool(emp.prefer_role_order and len(set(emp.role_ids)) > 1 and emp.preferred_role_ids)
+
+
+def _role_priority_bonus_map(emp: SolverEmployeeItem, step_bonus: int) -> Dict[int, int]:
+    """Maps each assigned role_id to a decreasing priority bonus matching preferred_role_ids."""
+    unique_roles = set(emp.role_ids)
+    ordered: List[int] = []
+    for rid in emp.preferred_role_ids:
+        if rid in unique_roles and rid not in ordered:
+            ordered.append(rid)
+    for rid in sorted(unique_roles):
+        if rid not in ordered:
+            ordered.append(rid)
+    n = len(ordered)
+    return {rid: (n - 1 - idx) * step_bonus for idx, rid in enumerate(ordered)}
+
+
 def _add_convex_1d_epigraph(
     model: Any,
     c_var: Any,
@@ -570,7 +589,7 @@ def solve_to_dto(payload_input: Union[SolverInputDTO, Dict[str, Any], str]) -> S
         if urgency_bonus > 0:
             objective_terms.append(w_var * urgency_bonus)
 
-    # 2. Penalty for split shifts (working > 1 shift per day)
+    # 2. Split shifts: penalize by default, OR reward when employee prefers longer/double shifts
     for e in employees:
         for d in days:
             d_iso = d.isoformat()
@@ -586,9 +605,29 @@ def solve_to_dto(payload_input: Union[SolverInputDTO, Dict[str, Any], str]) -> S
                 model.Add(shifts_worked >= 1).OnlyEnforceIf(is_working)
                 model.Add(shifts_worked == 0).OnlyEnforceIf(is_working.Not())
 
-                penalty_weight = weights.split_shift_penalty
-                objective_terms.append(shifts_worked * (-penalty_weight))
-                objective_terms.append(is_working * penalty_weight)
+                if e.prefer_longer_shifts:
+                    bonus_weight = weights.prefer_longer_shifts_bonus
+                    objective_terms.append(shifts_worked * bonus_weight)
+                    objective_terms.append(is_working * (-bonus_weight))
+                else:
+                    penalty_weight = weights.split_shift_penalty
+                    objective_terms.append(shifts_worked * (-penalty_weight))
+                    objective_terms.append(is_working * penalty_weight)
+
+    # 2b. Opt-in role priority order bonus (overrides 50/50 rotation only for employees who enabled it)
+    priority_emp_ids = {e.id for e in employees if _uses_role_priority(e)}
+    role_priority_maps: Dict[str, Dict[int, int]] = {}
+    if weights.role_priority_step_bonus > 0:
+        for e in employees:
+            if e.id in priority_emp_ids:
+                pmap = _role_priority_bonus_map(e, weights.role_priority_step_bonus)
+                role_priority_maps[e.id] = pmap
+                for d in days:
+                    d_iso = d.isoformat()
+                    for s in shifts:
+                        for r_id, r_bonus in pmap.items():
+                            if r_bonus > 0 and (e.id, d_iso, s.id, r_id) in work:
+                                objective_terms.append(work[(e.id, d_iso, s.id, r_id)] * r_bonus)
 
     # 3. Labor Law Compliance – 11-hour Daily Rest ("Clopening") Soft Penalty
     for e in employees:
@@ -616,12 +655,14 @@ def solve_to_dto(payload_input: Union[SolverInputDTO, Dict[str, Any], str]) -> S
                     model.Add(violation_var >= sum(vars_s1) + sum(vars_s2) - 1)
                     objective_terms.append(violation_var * -weights.clopening_penalty)
 
-    # Solve CP-SAT (3-phase balanced role rotation when multi-role employees exist and weights > 0)
-    has_multi_role_emp = any(len(set(e.role_ids)) > 1 for e in employees)
-    use_role_balance = weights.role_balance_weight > 0 and has_multi_role_emp
+    # Solve CP-SAT (3-phase balanced role rotation when multi-role employees without explicit role priority exist and weights > 0)
+    has_rotation_emp = any(
+        len(set(e.role_ids)) > 1 and e.id not in priority_emp_ids for e in employees
+    )
+    use_role_balance = weights.role_balance_weight > 0 and has_rotation_emp
     use_role_polish = (
         weights.role_balance_weight > 0 or weights.consecutive_same_role_penalty > 0
-    ) and has_multi_role_emp
+    ) and has_rotation_emp
 
     solver_start_ts = perf_time.perf_counter()
     chosen_solution: Dict[Tuple[str, str, int, int], int] = {}
@@ -670,7 +711,7 @@ def solve_to_dto(payload_input: Union[SolverInputDTO, Dict[str, Any], str]) -> S
                 role_balance_terms = []
                 for e in employees:
                     e_roles_unique = sorted(set(e.role_ids))
-                    if len(e_roles_unique) <= 1:
+                    if len(e_roles_unique) <= 1 or e.id in priority_emp_ids:
                         continue
                     wt = payload.weekly_targets.get(str(e.id), {})
                     eff_w_h = float(wt.get("effective_weekly_target_hours", e.effective_weekly_target_hours))
@@ -809,11 +850,11 @@ def solve_to_dto(payload_input: Union[SolverInputDTO, Dict[str, Any], str]) -> S
 
             polish_obj = []
 
-            # 2a) Exact Chi-square with known T_exact
+            # 2a) Exact Chi-square with known T_exact (skip employees using explicit role priority)
             if weights.role_balance_weight > 0:
                 for e in employees:
                     e_roles_unique = emp_roles_map.get(e.id, [])
-                    if len(e_roles_unique) <= 1:
+                    if len(e_roles_unique) <= 1 or e.id in priority_emp_ids:
                         continue
                     wt = payload.weekly_targets.get(str(e.id), {})
                     k_roles = float(len(e_roles_unique))
@@ -854,12 +895,23 @@ def solve_to_dto(payload_input: Union[SolverInputDTO, Dict[str, Any], str]) -> S
                             if y_var is not None:
                                 polish_obj.append(y_var * -1)
 
+            # 2a-bis) Preserve explicit role priority order inside Phase 2 polish
+            for e in employees:
+                if e.id in role_priority_maps:
+                    pmap = role_priority_maps[e.id]
+                    for (ws_e, ws_d, ws_s) in working_slots:
+                        if ws_e != e.id:
+                            continue
+                        for r_id, r_bonus in pmap.items():
+                            if r_bonus > 0 and (ws_e, ws_d, ws_s, r_id) in p_work:
+                                polish_obj.append(p_work[(ws_e, ws_d, ws_s, r_id)] * r_bonus)
+
             # 2b) Consecutive same-role penalty (including split shifts & week boundaries)
             if weights.consecutive_same_role_penalty > 0 and days:
                 seq_pen = weights.consecutive_same_role_penalty
                 for e in employees:
                     e_roles_unique = emp_roles_map.get(e.id, [])
-                    if len(e_roles_unique) <= 1:
+                    if len(e_roles_unique) <= 1 or e.id in priority_emp_ids:
                         continue
                     prev_roles_set = set(e.previous_day_role_ids)
                     next_roles_set = set(e.next_day_role_ids)

@@ -999,3 +999,140 @@ def test_role_rotation_db_payload_json_roundtrip_and_idempotency(session: Sessio
     payload_after = svc.build_solver_job_payload(week_start, week_end, save=False)
     emp_dto_after = next(e for e in payload_after.employees if e.id == str(emp.id))
     assert emp_dto_after.monthly_role_counts_by_month["2026-11"] == {r_kasjer.id: 3, r_barista.id: 1}
+
+
+def test_prefer_longer_shifts_rewards_double_shift():
+    from app.contracts.wfm import (
+        SolverAvailabilityItem,
+        SolverEmployeeItem,
+        SolverInputDTO,
+        SolverRequirementItem,
+        SolverRoleItem,
+        SolverShiftItem,
+    )
+    from app.services.solver import solve_to_dto
+
+    day_iso = "2026-12-07"
+    shifts = [
+        SolverShiftItem(id=1, name="Rano", start_time="08:00", end_time="14:00"),
+        SolverShiftItem(id=2, name="Wieczor", start_time="14:00", end_time="20:00"),
+    ]
+    roles = [SolverRoleItem(id=1, name="Kelner")]
+    employees = [
+        SolverEmployeeItem(
+            id="emp_double",
+            full_name="Double Pref",
+            role_ids=[1],
+            prefer_longer_shifts=True,
+        ),
+        SolverEmployeeItem(
+            id="emp_single",
+            full_name="Normal Pref",
+            role_ids=[1],
+            prefer_longer_shifts=False,
+        ),
+    ]
+    requirements = [
+        SolverRequirementItem(date=day_iso, shift_def_id=1, role_id=1, min_count=1),
+        SolverRequirementItem(date=day_iso, shift_def_id=2, role_id=1, min_count=1),
+    ]
+    avails = [
+        SolverAvailabilityItem(user_id=e.id, date=day_iso, shift_def_id=s.id, status="AVAILABLE")
+        for e in employees
+        for s in shifts
+    ]
+    res = solve_to_dto(
+        SolverInputDTO(
+            start_date=day_iso,
+            end_date=day_iso,
+            shifts=shifts,
+            roles=roles,
+            employees=employees,
+            requirements=requirements,
+            availabilities=avails,
+        )
+    )
+    assert res.status == "success"
+    assigned_by_user = {}
+    for a in res.schedules:
+        assigned_by_user[a.user_id] = assigned_by_user.get(a.user_id, 0) + 1
+    assert assigned_by_user.get("emp_double") == 2
+
+
+def test_prefer_role_order_overrides_50_50_when_enabled():
+    from app.contracts.wfm import (
+        SolverAvailabilityItem,
+        SolverEmployeeItem,
+        SolverInputDTO,
+        SolverRequirementItem,
+        SolverRoleItem,
+        SolverShiftItem,
+    )
+    from app.services.solver import solve_to_dto
+
+    days = [f"2026-12-{7 + i:02d}" for i in range(6)]
+    shifts = [SolverShiftItem(id=1, name="Rano", start_time="08:00", end_time="16:00")]
+    roles = [SolverRoleItem(id=1, name="Kelner"), SolverRoleItem(id=2, name="Kucharz")]
+    reqs = [
+        SolverRequirementItem(date=d, shift_def_id=1, role_id=r.id, min_count=1)
+        for d in days
+        for r in roles
+    ]
+
+    # Case 1: prefer_role_order=True -> emp_a prefers Kucharz (2) > Kelner (1)
+    emps_pref = [
+        SolverEmployeeItem(
+            id="emp_a",
+            full_name="Anna",
+            role_ids=[1, 2],
+            prefer_role_order=True,
+            preferred_role_ids=[2, 1],
+        ),
+        SolverEmployeeItem(
+            id="emp_b",
+            full_name="Bartek",
+            role_ids=[1, 2],
+            prefer_role_order=False,
+        ),
+    ]
+    avails = [
+        SolverAvailabilityItem(user_id=e.id, date=d, shift_def_id=1, status="AVAILABLE")
+        for e in emps_pref
+        for d in days
+    ]
+    res_pref = solve_to_dto(
+        SolverInputDTO(
+            start_date=days[0],
+            end_date=days[-1],
+            shifts=shifts,
+            roles=roles,
+            employees=emps_pref,
+            requirements=reqs,
+            availabilities=avails,
+        )
+    )
+    assert res_pref.status == "success"
+    emp_a_roles = [a.role_id for a in res_pref.schedules if a.user_id == "emp_a"]
+    assert emp_a_roles.count(2) >= 4  # Kucharz clearly prioritized for emp_a over 50/50
+    assert emp_a_roles.count(2) > emp_a_roles.count(1)
+
+    # Case 2: prefer_role_order=False -> both get balanced 50/50 rotation
+    emps_bal = [
+        SolverEmployeeItem(id="emp_a", full_name="Anna", role_ids=[1, 2], prefer_role_order=False),
+        SolverEmployeeItem(id="emp_b", full_name="Bartek", role_ids=[1, 2], prefer_role_order=False),
+    ]
+    res_bal = solve_to_dto(
+        SolverInputDTO(
+            start_date=days[0],
+            end_date=days[-1],
+            shifts=shifts,
+            roles=roles,
+            employees=emps_bal,
+            requirements=reqs,
+            availabilities=avails,
+        )
+    )
+    assert res_bal.status == "success"
+    emp_a_bal_roles = [a.role_id for a in res_bal.schedules if a.user_id == "emp_a"]
+    assert emp_a_bal_roles.count(1) == 3
+    assert emp_a_bal_roles.count(2) == 3

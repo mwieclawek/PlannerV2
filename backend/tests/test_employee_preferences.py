@@ -379,3 +379,74 @@ def test_notification_preferences_suppress_disabled_categories(session: Session,
     assert str(u_active.id) in rem_res["notified_user_ids"]
     assert str(u_muted.id) not in rem_res["notified_user_ids"]
 
+
+def test_recurring_template_solver_fallback_only_when_week_empty(session: Session):
+    from app.models import RecurringAvailability, StaffingRequirement
+    from app.services.scheduler_service import SchedulerService
+
+    cfg = RestaurantConfig(name="Fallback Resto", slug="fallback-resto")
+    session.add(cfg)
+    session.commit()
+    session.refresh(cfg)
+
+    role = JobRole(name="Kelner", color_hex="#123456", tenant_id=cfg.id)
+    shift = ShiftDefinition(name="Rano", start_time=time(8, 0), end_time=time(16, 0), tenant_id=cfg.id)
+    emp = User(
+        username="emp_fb",
+        email="emp_fb@test.pl",
+        password_hash="h",
+        full_name="Fallback Emp",
+        role_system=RoleSystem.EMPLOYEE,
+        tenant_id=cfg.id,
+    )
+    session.add_all([role, shift, emp])
+    session.commit()
+    session.refresh(role)
+    session.refresh(shift)
+    session.refresh(emp)
+    emp.job_roles = [role]
+    session.add(emp)
+    session.add(
+        UserPreferences(
+            user_id=emp.id,
+            tenant_id=cfg.id,
+            use_template_as_solver_fallback=True,
+        )
+    )
+    # Template says Monday AVAILABLE
+    session.add(
+        RecurringAvailability(
+            user_id=emp.id,
+            day_of_week=0,
+            shift_def_id=shift.id,
+            status=AvailabilityStatus.AVAILABLE,
+        )
+    )
+    mon = date(2027, 2, 1)
+    sun = date(2027, 2, 7)
+    session.add(StaffingRequirement(date=mon, shift_def_id=shift.id, role_id=role.id, min_count=1))
+    session.commit()
+
+    svc = SchedulerService(session, cfg.id)
+    payload_empty = svc.build_solver_job_payload(mon, sun)
+    fb_avails = [a for a in payload_empty.availabilities if a.user_id == str(emp.id)]
+    assert len(fb_avails) == 1
+    assert fb_avails[0].date == mon.isoformat()
+    assert fb_avails[0].status == "AVAILABLE"
+
+    # Now add explicit UNAVAILABLE for the week -> must override template completely
+    session.add(
+        Availability(
+            user_id=emp.id,
+            date=mon,
+            shift_def_id=shift.id,
+            status=AvailabilityStatus.UNAVAILABLE,
+        )
+    )
+    session.commit()
+
+    payload_explicit = svc.build_solver_job_payload(mon, sun)
+    exp_avails = [a for a in payload_explicit.availabilities if a.user_id == str(emp.id)]
+    assert len(exp_avails) == 1
+    assert exp_avails[0].status == "UNAVAILABLE"
+

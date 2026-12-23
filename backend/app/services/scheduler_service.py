@@ -966,6 +966,17 @@ class SchedulerService:
         delta = end_date - start_date
         days = [start_date + timedelta(days=i) for i in range(delta.days + 1)]
 
+        # Batch-load employee preferences for solver & recurring availability fallback
+        from ..models import UserPreferences, RecurringAvailability
+        from .preferences_service import parse_preferred_role_ids
+
+        prefs_by_uid: Dict[UUID, UserPreferences] = {}
+        if emp_ids:
+            for p_row in self.session.exec(
+                select(UserPreferences).where(UserPreferences.user_id.in_(emp_ids))
+            ).all():
+                prefs_by_uid[p_row.user_id] = p_row
+
         # Operational availabilities
         availabilities = self.session.exec(
             select(Availability).where(
@@ -975,6 +986,13 @@ class SchedulerService:
         ).all()
         if tid is not None:
             availabilities = [a for a in availabilities if a.user_id in emp_ids]
+
+        users_with_explicit_avail = {a.user_id for a in availabilities}
+        fallback_user_ids = [
+            uid
+            for uid, p_row in prefs_by_uid.items()
+            if p_row.use_template_as_solver_fallback and uid not in users_with_explicit_avail
+        ]
 
         avail_items: List[SolverAvailabilityItem] = []
         for a in availabilities:
@@ -987,6 +1005,30 @@ class SchedulerService:
                     status=val,
                 )
             )
+
+        if fallback_user_ids:
+            rec_rows = self.session.exec(
+                select(RecurringAvailability).where(
+                    RecurringAvailability.user_id.in_(fallback_user_ids)
+                )
+            ).all()
+            rec_by_user_dow: Dict[Tuple[UUID, int], List[RecurringAvailability]] = {}
+            for rec in rec_rows:
+                if tid is not None and rec.shift_def_id not in tenant_shift_ids:
+                    continue
+                rec_by_user_dow.setdefault((rec.user_id, int(rec.day_of_week)), []).append(rec)
+            for uid in fallback_user_ids:
+                for d in days:
+                    for rec in rec_by_user_dow.get((uid, d.weekday()), []):
+                        val = str(rec.status.value) if hasattr(rec.status, "value") else str(rec.status)
+                        avail_items.append(
+                            SolverAvailabilityItem(
+                                user_id=str(uid),
+                                date=d.isoformat(),
+                                shift_def_id=rec.shift_def_id,
+                                status=val,
+                            )
+                        )
 
         # Approved leaves in [start_date, end_date]
         approved_leaves = self.session.exec(
@@ -1116,11 +1158,18 @@ class SchedulerService:
                 str(mk): {int(rk): int(rv) for rk, rv in (mv or {}).items()}
                 for mk, mv in raw_mrc.items()
             }
+            emp_role_ids = [ur.id for ur in getattr(e, "job_roles", []) if ur.id is not None]
+            emp_prefs = prefs_by_uid.get(e.id)
+            prefer_longer = bool(emp_prefs.prefer_longer_shifts) if emp_prefs else False
+            prefer_order = bool(emp_prefs.prefer_role_order) if emp_prefs else False
+            pref_role_ids_raw = parse_preferred_role_ids(emp_prefs) if emp_prefs else []
+            emp_role_set = set(emp_role_ids)
+            pref_role_ids_filtered = [rid for rid in pref_role_ids_raw if rid in emp_role_set]
             emp_items.append(
                 SolverEmployeeItem(
                     id=str(e.id),
                     full_name=e.full_name,
-                    role_ids=[ur.id for ur in getattr(e, "job_roles", [])],
+                    role_ids=emp_role_ids,
                     target_hours_per_month=float(e.target_hours_per_month)
                     if e.target_hours_per_month is not None
                     else None,
@@ -1135,6 +1184,9 @@ class SchedulerService:
                     monthly_role_counts_by_month=monthly_role_counts_map,
                     previous_day_role_ids=sorted(prev_day_roles_map.get(e.id, set())),
                     next_day_role_ids=sorted(next_day_roles_map.get(e.id, set())),
+                    prefer_longer_shifts=prefer_longer,
+                    prefer_role_order=prefer_order,
+                    preferred_role_ids=pref_role_ids_filtered,
                 )
             )
 
