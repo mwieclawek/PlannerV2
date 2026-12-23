@@ -1237,6 +1237,10 @@ class ManagerService:
             .where(User.is_active == True)
         ).all()
         
+        week_start = date_in - timedelta(days=date_in.weekday())
+        week_end = week_start + timedelta(days=6)
+        from .preferences_service import expand_auto_submitted_availability
+
         result = []
         for u in employees:
             avail = self.session.exec(
@@ -1246,6 +1250,22 @@ class ManagerService:
                     Availability.shift_def_id == shift_def_id
                 )
             ).first()
+            if avail is None:
+                has_explicit_week = self.session.exec(
+                    select(Availability.id).where(
+                        Availability.user_id == u.id,
+                        Availability.date >= week_start,
+                        Availability.date <= week_end,
+                    )
+                ).first()
+                if not has_explicit_week:
+                    expanded_day = expand_auto_submitted_availability(
+                        self.session, u.id, self.tenant_id, date_in, date_in
+                    )
+                    avail = next(
+                        (a for a in expanded_day if a.shift_def_id == shift_def_id),
+                        None,
+                    )
             
             already_scheduled_this = self.session.exec(
                 select(Schedule).where(

@@ -119,10 +119,14 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Google Calendar live preview contains role and Polish placeholders (no {coworkers})
+      // Google Calendar live preview contains role and ONLY preset ChoiceChips (row 1 placeholder ActionChips removed)
       expect(find.text('Kelner — Restauracja'), findsOneWidget);
-      expect(find.text('Rola ({rola})'), findsOneWidget);
-      expect(find.text('Restauracja ({restauracja})'), findsOneWidget);
+      expect(find.text('Rola ({rola})'), findsNothing);
+      expect(find.text('Restauracja ({restauracja})'), findsNothing);
+      expect(find.widgetWithText(ChoiceChip, '{rola} — {restauracja}'), findsOneWidget);
+      expect(find.widgetWithText(ChoiceChip, '{rola} ({zmiana})'), findsOneWidget);
+      expect(find.widgetWithText(ChoiceChip, '{restauracja}: {rola}'), findsOneWidget);
+      expect(find.widgetWithText(ChoiceChip, '{zmiana} • {rola} ({godziny})'), findsOneWidget);
       expect(find.textContaining('{coworkers}'), findsNothing);
 
       // Coworkers label says "Na zmianie:" when enabled
@@ -425,10 +429,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Kelner (Poranna)'), findsOneWidget);
 
-      // Placeholder ActionChip appends {godziny}
-      await tester.tap(find.text('Godziny ({godziny})'));
-      await tester.pumpAndSettle();
-      expect(find.text('Kelner (Poranna) 08:00 - 16:00'), findsOneWidget);
+      // Row 1 placeholder ActionChips are removed
+      expect(find.text('Godziny ({godziny})'), findsNothing);
 
       // Toggle longer shifts permission ON
       await tester.tap(find.text('Zezwalaj na zmiany dłuższe niż 8.5 h'));
@@ -447,7 +449,7 @@ void main() {
       await tester.tap(find.text('Zapisz'));
       await tester.pumpAndSettle();
 
-      expect(fakeApi.lastSavedPrefs!['gcal_title_template'], equals('{rola} ({zmiana}) {godziny}'));
+      expect(fakeApi.lastSavedPrefs!['gcal_title_template'], equals('{rola} ({zmiana})'));
       expect(fakeApi.lastSavedPrefs!['prefer_longer_shifts'], isTrue);
       expect(fakeApi.lastSavedPrefs!['notify_announcements'], isFalse);
 
@@ -535,6 +537,59 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(fakeApi.teamScheduleCalls, greaterThanOrEqualTo(1));
+    },
+  );
+
+  testWidgets(
+    '3-mode recurring template selector saves exact boolean pairs',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final fakeApi = _FakePreferencesApi();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [apiServiceProvider.overrideWithValue(fakeApi)],
+          child: const MaterialApp(home: EmployeeSettingsScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.pumpAndSettle();
+
+      // Mode 1: Tylko szablon -> (false, false)
+      await tester.tap(find.text('Zapisz'));
+      await tester.pumpAndSettle();
+      expect(fakeApi.lastSavedPrefs!['auto_fill_availability_from_template'], isFalse);
+      expect(fakeApi.lastSavedPrefs!['use_template_as_solver_fallback'], isFalse);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+
+      // Mode 2: Automatycznie wypełniaj (bez zapisu) -> (true, false)
+      await tester.ensureVisible(find.text('Automatycznie wypełniaj (bez zapisu)'));
+      await tester.tap(find.text('Automatycznie wypełniaj (bez zapisu)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Zapisz'));
+      await tester.pumpAndSettle();
+      expect(fakeApi.lastSavedPrefs!['auto_fill_availability_from_template'], isTrue);
+      expect(fakeApi.lastSavedPrefs!['use_template_as_solver_fallback'], isFalse);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+
+      // Mode 3: Automatycznie składaj dyspozycyjność według szablonu -> (false, true)
+      await tester.ensureVisible(
+        find.text('Automatycznie składaj dyspozycyjność według szablonu'),
+      );
+      await tester.tap(
+        find.text('Automatycznie składaj dyspozycyjność według szablonu'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Zapisz'));
+      await tester.pumpAndSettle();
+      expect(fakeApi.lastSavedPrefs!['auto_fill_availability_from_template'], isFalse);
+      expect(fakeApi.lastSavedPrefs!['use_template_as_solver_fallback'], isTrue);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
     },
   );
 }

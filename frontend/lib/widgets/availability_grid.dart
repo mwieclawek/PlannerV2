@@ -149,6 +149,7 @@ class AvailabilityGridState extends ConsumerState<AvailabilityGrid> {
         try {
           final prefs = await ref.read(employeePreferencesProvider.future);
           if (prefs.autoFillAvailabilityFromTemplate &&
+              !prefs.useTemplateAsSolverFallback &&
               mounted &&
               _currentWeekKey == weekKey &&
               !_draftByWeek.containsKey(weekKey)) {

@@ -713,3 +713,170 @@ async def test_all_seven_notification_categories_and_aliases(
     )
     assert sw_active.status_code in (200, 201)
     assert len(session.exec(select(Notification).where(Notification.user_id == emp_active.id)).all()) == 5
+
+
+@pytest.mark.asyncio
+async def test_auto_submit_template_consistency_across_employee_manager_reminders_and_solver(
+    client: AsyncClient,
+    session: Session,
+    employee_headers: dict,
+    auth_headers: dict,
+):
+    from app.services.availability_reminder_service import AvailabilityReminderService
+    from app.services.scheduler_service import SchedulerService
+
+    emp = session.exec(select(User).where(User.username == "employee_test")).first()
+    assert emp is not None
+    shift = ShiftDefinition(name="Rano", start_time=time(8, 0), end_time=time(16, 0), tenant_id=emp.tenant_id)
+    role = JobRole(name="Kelner", color_hex="#123456", tenant_id=emp.tenant_id)
+    session.add_all([shift, role])
+    session.commit()
+    session.refresh(shift)
+    session.refresh(role)
+    session.add(UserJobRoleLink(user_id=emp.id, role_id=role.id))
+    session.commit()
+
+    # Save Mon-Fri AVAILABLE template
+    put_tmpl = await client.put(
+        "/employee/availability/template",
+        headers=employee_headers,
+        json={
+            "items": [
+                {"day_of_week": dow, "shift_def_id": shift.id, "status": "AVAILABLE"}
+                for dow in range(5)
+            ]
+        },
+    )
+    assert put_tmpl.status_code == 200
+
+    mon = date(2027, 2, 1)
+    tue = date(2027, 2, 2)
+    sun = date(2027, 2, 7)
+
+    # Approved leave on Monday 2027-02-01
+    session.add(
+        LeaveRequest(
+            user_id=emp.id,
+            start_date=mon,
+            end_date=mon,
+            reason="Urlop",
+            status=LeaveStatus.APPROVED,
+        )
+    )
+    session.commit()
+
+    rem_svc = AvailabilityReminderService(session)
+    mgr_svc = ManagerService(session, tenant_id=emp.tenant_id)
+    sched_svc = SchedulerService(session, tenant_id=emp.tenant_id)
+
+    # 1. With auto_submit OFF (manual or autofill-only): empty everywhere (zero discrepancy!)
+    await client.put(
+        "/employee/preferences",
+        headers=employee_headers,
+        json={"auto_fill_availability_from_template": True, "use_template_as_solver_fallback": False},
+    )
+    assert (
+        await client.get(
+            f"/employee/availability?start_date={mon}&end_date={sun}",
+            headers=employee_headers,
+        )
+    ).json() == []
+    assert (
+        await client.get(
+            f"/employee/availability/status?start_date={mon}&end_date={sun}",
+            headers=employee_headers,
+        )
+    ).json() == {"submitted": False}
+    assert (
+        await client.get(
+            f"/manager/availability?week_start={mon}&week_end={sun}",
+            headers=auth_headers,
+        )
+    ).json() == []
+    status_off = rem_svc.get_submission_status(emp.tenant_id, mon, sun)
+    assert any(u["user_id"] == str(emp.id) for u in status_off["missing"])
+    emp_picker_off = next(
+        e for e in mgr_svc.get_available_employees_for_shift(tue, shift.id) if e["user_id"] == str(emp.id)
+    )
+    assert emp_picker_off["availability_status"] == "UNKNOWN"
+    payload_off = sched_svc.build_solver_job_payload(mon, sun)
+    assert [a for a in payload_off.availabilities if a.user_id == str(emp.id)] == []
+
+    # 2. With auto_submit ON: Tue-Fri AVAILABLE everywhere (Mon skipped due to approved leave!)
+    await client.put(
+        "/employee/preferences",
+        headers=employee_headers,
+        json={"auto_fill_availability_from_template": False, "use_template_as_solver_fallback": True},
+    )
+    emp_avails = (
+        await client.get(
+            f"/employee/availability?start_date={mon}&end_date={sun}",
+            headers=employee_headers,
+        )
+    ).json()
+    expected_dates = [f"2027-02-0{d}" for d in (2, 3, 4, 5)]
+    assert sorted(a["date"] for a in emp_avails) == expected_dates
+    assert (
+        await client.get(
+            f"/employee/availability/status?start_date={mon}&end_date={sun}",
+            headers=employee_headers,
+        )
+    ).json() == {"submitted": True}
+
+    mgr_avails = (
+        await client.get(
+            f"/manager/availability?week_start={mon}&week_end={sun}",
+            headers=auth_headers,
+        )
+    ).json()
+    mgr_emp = next(item for item in mgr_avails if item["user_id"] == str(emp.id))
+    assert sorted(e["date"] for e in mgr_emp["entries"]) == expected_dates
+
+    status_on = rem_svc.get_submission_status(emp.tenant_id, mon, sun)
+    assert any(u["user_id"] == str(emp.id) for u in status_on["submitted"])
+    assert not any(u["user_id"] == str(emp.id) for u in status_on["missing"])
+    rem_res = rem_svc.send_reminders(emp.tenant_id, mon, sun, reminder_type="manual")
+    assert rem_res["sent_count"] == 0
+
+    emp_picker_on = next(
+        e for e in mgr_svc.get_available_employees_for_shift(tue, shift.id) if e["user_id"] == str(emp.id)
+    )
+    assert emp_picker_on["availability_status"] == "AVAILABLE"
+
+    payload_on = sched_svc.build_solver_job_payload(mon, sun)
+    assert sorted(a.date for a in payload_on.availabilities if a.user_id == str(emp.id)) == expected_dates
+
+    # 3. Manual save overrides template completely across all views & solver
+    manual_res = await client.post(
+        "/employee/availability",
+        headers=employee_headers,
+        json=[{"date": tue.isoformat(), "shift_def_id": shift.id, "status": "UNAVAILABLE"}],
+    )
+    assert manual_res.status_code == 200
+
+    emp_after = (
+        await client.get(
+            f"/employee/availability?start_date={mon}&end_date={sun}",
+            headers=employee_headers,
+        )
+    ).json()
+    assert [(a["date"], a["status"]) for a in emp_after] == [(tue.isoformat(), "UNAVAILABLE")]
+
+    mgr_after = (
+        await client.get(
+            f"/manager/availability?week_start={mon}&week_end={sun}",
+            headers=auth_headers,
+        )
+    ).json()
+    mgr_emp_after = next(item for item in mgr_after if item["user_id"] == str(emp.id))
+    assert [(e["date"], e["status"]) for e in mgr_emp_after["entries"]] == [(tue.isoformat(), "UNAVAILABLE")]
+
+    emp_picker_after = next(
+        e for e in mgr_svc.get_available_employees_for_shift(tue, shift.id) if e["user_id"] == str(emp.id)
+    )
+    assert emp_picker_after["availability_status"] == "UNAVAILABLE"
+
+    payload_after = sched_svc.build_solver_job_payload(mon, sun)
+    assert [(a.date, a.status) for a in payload_after.availabilities if a.user_id == str(emp.id)] == [
+        (tue.isoformat(), "UNAVAILABLE")
+    ]

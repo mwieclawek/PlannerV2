@@ -1042,28 +1042,20 @@ class SchedulerService:
             )
 
         if fallback_user_ids:
-            rec_rows = self.session.exec(
-                select(RecurringAvailability).where(
-                    RecurringAvailability.user_id.in_(fallback_user_ids)
-                )
-            ).all()
-            rec_by_user_dow: Dict[Tuple[UUID, int], List[RecurringAvailability]] = {}
-            for rec in rec_rows:
-                if tid is not None and rec.shift_def_id not in tenant_shift_ids:
-                    continue
-                rec_by_user_dow.setdefault((rec.user_id, int(rec.day_of_week)), []).append(rec)
+            from .preferences_service import expand_auto_submitted_availability
             for uid in fallback_user_ids:
-                for d in days:
-                    for rec in rec_by_user_dow.get((uid, d.weekday()), []):
-                        val = str(rec.status.value) if hasattr(rec.status, "value") else str(rec.status)
-                        avail_items.append(
-                            SolverAvailabilityItem(
-                                user_id=str(uid),
-                                date=d.isoformat(),
-                                shift_def_id=rec.shift_def_id,
-                                status=val,
-                            )
+                for av in expand_auto_submitted_availability(
+                    self.session, uid, tid, start_date, end_date
+                ):
+                    val = str(av.status.value) if hasattr(av.status, "value") else str(av.status)
+                    avail_items.append(
+                        SolverAvailabilityItem(
+                            user_id=str(uid),
+                            date=av.date.isoformat(),
+                            shift_def_id=av.shift_def_id,
+                            status=val,
                         )
+                    )
 
         # Approved leaves in [start_date, end_date]
         approved_leaves = self.session.exec(

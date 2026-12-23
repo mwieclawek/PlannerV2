@@ -2,7 +2,7 @@ import json
 import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from fastapi import HTTPException
 from sqlmodel import Session, select
@@ -459,3 +459,114 @@ def apply_recurring_template(
 
     session.commit()
     return {"applied": applied, "skipped_leave_days": skipped_leave_days}
+
+
+def get_auto_submitted_user_ids_with_template(
+    session: Session,
+    user_ids: Sequence[UUID],
+    tenant_id: Optional[int],
+) -> set[UUID]:
+    """Return subset of user_ids with use_template_as_solver_fallback=True and >=1 valid template row."""
+    if not user_ids:
+        return set()
+    pref_uids = set(
+        session.exec(
+            select(UserPreferences.user_id).where(
+                UserPreferences.user_id.in_(list(user_ids)),
+                UserPreferences.use_template_as_solver_fallback == True,
+            )
+        ).all()
+    )
+    if not pref_uids:
+        return set()
+    tmpl_q = select(RecurringAvailability.user_id, RecurringAvailability.shift_def_id).where(
+        RecurringAvailability.user_id.in_(list(pref_uids))
+    )
+    tmpl_rows = session.exec(tmpl_q).all()
+    if not tmpl_rows:
+        return set()
+    valid_shift_ids: Optional[set[int]] = None
+    if tenant_id is not None:
+        valid_shift_ids = set(
+            session.exec(
+                select(ShiftDefinition.id).where(ShiftDefinition.tenant_id == tenant_id)
+            ).all()
+        )
+    result: set[UUID] = set()
+    for uid, sid in tmpl_rows:
+        if valid_shift_ids is None or sid in valid_shift_ids:
+            result.add(uid)
+    return result
+
+
+def expand_auto_submitted_availability(
+    session: Session,
+    user_id: UUID,
+    tenant_id: Optional[int],
+    start_date: date,
+    end_date: date,
+) -> List[Availability]:
+    """
+    Expand a user's recurring availability template into transient Availability objects
+    when use_template_as_solver_fallback=True. Respects APPROVED/PENDING leave days.
+    Does NOT persist rows to the session.
+    """
+    prefs = session.get(UserPreferences, user_id)
+    if prefs is None or not prefs.use_template_as_solver_fallback:
+        return []
+
+    template_rows = session.exec(
+        select(RecurringAvailability).where(RecurringAvailability.user_id == user_id)
+    ).all()
+    if not template_rows:
+        return []
+
+    if tenant_id is not None:
+        valid_shift_ids = set(
+            session.exec(
+                select(ShiftDefinition.id).where(ShiftDefinition.tenant_id == tenant_id)
+            ).all()
+        )
+        template_rows = [r for r in template_rows if r.shift_def_id in valid_shift_ids]
+    if not template_rows:
+        return []
+
+    leaves = session.exec(
+        select(LeaveRequest).where(
+            LeaveRequest.user_id == user_id,
+            LeaveRequest.status.in_([LeaveStatus.APPROVED, LeaveStatus.PENDING]),
+            LeaveRequest.start_date <= end_date,
+            LeaveRequest.end_date >= start_date,
+        )
+    ).all()
+    blocked_dates = set()
+    for lr in leaves:
+        cur = max(start_date, lr.start_date)
+        end_lr = min(end_date, lr.end_date)
+        while cur <= end_lr:
+            blocked_dates.add(cur)
+            cur += timedelta(days=1)
+
+    template_by_dow: Dict[int, List[RecurringAvailability]] = {}
+    for row in template_rows:
+        template_by_dow.setdefault(int(row.day_of_week), []).append(row)
+
+    expanded: List[Availability] = []
+    cur_date = start_date
+    while cur_date <= end_date:
+        if cur_date not in blocked_dates:
+            for tmpl in template_by_dow.get(cur_date.weekday(), []):
+                expanded.append(
+                    Availability(
+                        id=uuid5(
+                            NAMESPACE_URL,
+                            f"tmpl:{user_id}:{cur_date.isoformat()}:{tmpl.shift_def_id}",
+                        ),
+                        user_id=user_id,
+                        date=cur_date,
+                        shift_def_id=tmpl.shift_def_id,
+                        status=tmpl.status,
+                    )
+                )
+        cur_date += timedelta(days=1)
+    return expanded

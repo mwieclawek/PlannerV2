@@ -51,8 +51,7 @@ class _EmployeeSettingsScreenState
   String _defaultTeamViewMode = 'grid';
   int _defaultStartTab = 0;
 
-  bool _autoFillFromTemplate = false;
-  bool _useTemplateFallback = false;
+  String _templateMode = 'manual'; // 'manual' | 'autofill' | 'auto_submit'
 
   bool _notifySchedulePublished = true;
   bool _notifyShiftChanges = true;
@@ -98,8 +97,13 @@ class _EmployeeSettingsScreenState
     _defaultScheduleScope = p.defaultScheduleScope;
     _defaultTeamViewMode = p.defaultTeamViewMode;
     _defaultStartTab = p.defaultStartTab;
-    _autoFillFromTemplate = p.autoFillAvailabilityFromTemplate;
-    _useTemplateFallback = p.useTemplateAsSolverFallback;
+    if (p.useTemplateAsSolverFallback) {
+      _templateMode = 'auto_submit';
+    } else if (p.autoFillAvailabilityFromTemplate) {
+      _templateMode = 'autofill';
+    } else {
+      _templateMode = 'manual';
+    }
     _notifySchedulePublished = p.notifySchedulePublished;
     _notifyShiftChanges = p.notifyShiftChanges;
     _notifyGiveaways = p.notifyGiveaways;
@@ -177,8 +181,8 @@ class _EmployeeSettingsScreenState
         'default_schedule_scope': _defaultScheduleScope,
         'default_team_view_mode': _defaultTeamViewMode,
         'default_start_tab': _defaultStartTab,
-        'auto_fill_availability_from_template': _autoFillFromTemplate,
-        'use_template_as_solver_fallback': _useTemplateFallback,
+        'auto_fill_availability_from_template': _templateMode == 'autofill',
+        'use_template_as_solver_fallback': _templateMode == 'auto_submit',
         'notify_schedule_published': _notifySchedulePublished,
         'notify_shift_changes': _notifyShiftChanges,
         'notify_giveaways': _notifyGiveaways,
@@ -192,6 +196,7 @@ class _EmployeeSettingsScreenState
       };
       await api.updateEmployeePreferences(payload);
       ref.invalidate(employeePreferencesProvider);
+      ref.invalidate(availabilityProvider);
       if (mounted) {
         AppToast.show(
           context,
@@ -234,6 +239,7 @@ class _EmployeeSettingsScreenState
       });
       await ref.read(apiServiceProvider).saveAvailabilityTemplate(items);
       ref.invalidate(availabilityTemplateProvider);
+      ref.invalidate(availabilityProvider);
       if (mounted) {
         AppToast.show(
           context,
@@ -357,6 +363,13 @@ class _EmployeeSettingsScreenState
     final templateAsync = ref.watch(availabilityTemplateProvider);
     final shiftsAsync = ref.watch(shiftsProvider);
 
+    if (prefsAsync.hasValue && !_initialized) {
+      _applyLoadedPrefs(prefsAsync.value!);
+    }
+    if (templateAsync.hasValue && !_templateLoaded) {
+      _applyLoadedTemplate(templateAsync.value!);
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -462,34 +475,6 @@ class _EmployeeSettingsScreenState
                           labelText: 'Szablon tytułu wydarzenia',
                           hintText: '{rola} — {restauracja}',
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: (prefs.availableGcalPlaceholders.isNotEmpty
-                                ? prefs.availableGcalPlaceholders
-                                : const [
-                                    {'token': '{rola}', 'label': 'Rola'},
-                                    {'token': '{zmiana}', 'label': 'Zmiana'},
-                                    {
-                                      'token': '{restauracja}',
-                                      'label': 'Restauracja',
-                                    },
-                                    {'token': '{godziny}', 'label': 'Godziny'},
-                                  ])
-                            .map(
-                              (p) => ActionChip(
-                                label: Text('${p['label']} (${p['token']})'),
-                                onPressed: () {
-                                  final tok = p['token'] ?? '';
-                                  final cur = _gcalTitleCtrl.text;
-                                  _gcalTitleCtrl.text =
-                                      cur.isEmpty ? tok : '$cur $tok';
-                                },
-                              ),
-                            )
-                            .toList(),
                       ),
                       const SizedBox(height: 8),
                       Wrap(
@@ -692,27 +677,96 @@ class _EmployeeSettingsScreenState
                     subtitle:
                         'Klikaj komórki: brak → Chcę (zielony) → Nie mogę (czerwony). Możesz potem jednym klikiem wczytać szablon w zakładce Dostępność.',
                     children: [
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text(
-                          'Automatycznie wypełniaj puste tygodnie szablonem',
+                      ...[
+                        (
+                          value: 'manual',
+                          title: 'Tylko szablon',
+                          subtitle:
+                              'Szablon jest zapisany do ręcznego wczytania przyciskiem w zakładce Dostępność. Puste tygodnie pozostają niezłożone.',
                         ),
-                        value: _autoFillFromTemplate,
-                        onChanged:
-                            (v) => setState(() => _autoFillFromTemplate = v),
-                      ),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text(
-                          'Użyj szablonu w generatorze, gdy tydzień jest pusty',
+                        (
+                          value: 'autofill',
+                          title: 'Automatycznie wypełniaj (bez zapisu)',
+                          subtitle:
+                              'Po otwarciu pustego tygodnia szablon wypełnia siatkę jako wersję roboczą — musisz kliknąć Zapisz, aby złożyć dyspozycyjność.',
                         ),
-                        subtitle: const Text(
-                          'Jeśli ręcznie wpiszesz dyspozycyjność na dany tydzień, zawsze ma ona pierwszeństwo nad szablonem.',
+                        (
+                          value: 'auto_submit',
+                          title:
+                              'Automatycznie składaj dyspozycyjność według szablonu',
+                          subtitle:
+                              'Pusty tydzień jest automatycznie złożony według szablonu (tak samo widoczny dla Ciebie, managera i generatora). Ręczne zapisanie tygodnia zawsze ma pierwszeństwo.',
                         ),
-                        value: _useTemplateFallback,
-                        onChanged:
-                            (v) => setState(() => _useTemplateFallback = v),
-                      ),
+                      ].map((opt) {
+                        final selected = _templateMode == opt.value;
+                        final primary = Theme.of(context).colorScheme.primary;
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () =>
+                                setState(() => _templateMode = opt.value),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: selected
+                                    ? primary.withValues(alpha: 0.06)
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: selected
+                                      ? primary
+                                      : Colors.grey.shade300,
+                                  width: selected ? 1.5 : 1,
+                                ),
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Icon(
+                                    selected
+                                        ? Icons.radio_button_checked
+                                        : Icons.radio_button_unchecked,
+                                    color: selected
+                                        ? primary
+                                        : Colors.grey.shade600,
+                                    size: 20,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          opt.title,
+                                          style: GoogleFonts.inter(
+                                            fontWeight: selected
+                                                ? FontWeight.w600
+                                                : FontWeight.w500,
+                                            fontSize: 13.5,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          opt.subtitle,
+                                          style: GoogleFonts.inter(
+                                            fontSize: 12,
+                                            color: Colors.grey.shade600,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      }),
                       const SizedBox(height: 10),
                       shiftsAsync.when(
                         loading: () => const Padding(

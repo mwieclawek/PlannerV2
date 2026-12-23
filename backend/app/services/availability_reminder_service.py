@@ -111,6 +111,16 @@ class AvailabilityReminderService:
                     s.add(cur)
                     cur += timedelta(days=1)
 
+        remaining_ids = [uid for uid in emp_ids if uid not in submitted_ids]
+        if remaining_ids:
+            from .preferences_service import get_auto_submitted_user_ids_with_template
+            auto_ids = get_auto_submitted_user_ids_with_template(
+                self.session, remaining_ids, tenant_id
+            )
+            for uid in auto_ids:
+                if not all_days.issubset(leave_days_by_user.get(uid, set())):
+                    submitted_ids.add(uid)
+
         users_with_push = set()
         if emp_ids:
             users_with_push = set(

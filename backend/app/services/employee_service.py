@@ -30,7 +30,13 @@ class EmployeeService:
             Availability.date >= start_date,
             Availability.date <= end_date
         )
-        return self.session.exec(statement).all()
+        explicit = self.session.exec(statement).all()
+        if explicit:
+            return explicit
+        from .preferences_service import expand_auto_submitted_availability
+        return expand_auto_submitted_availability(
+            self.session, user_id, self.tenant_id, start_date, end_date
+        )
 
     def update_availability(self, user_id: UUID, updates: List[AvailabilityUpdate]):
         from fastapi import HTTPException

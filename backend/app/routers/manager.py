@@ -281,7 +281,44 @@ def get_team_availability(
             "shift_def_id": av.shift_def_id,
             "status": av.status.value
         })
-    
+
+    # Include employees with auto-submitted recurring template (when they have no explicit entries in this week)
+    from ..services.preferences_service import (
+        expand_auto_submitted_availability,
+        get_auto_submitted_user_ids_with_template,
+    )
+    employees = session.exec(
+        select(User).where(
+            User.tenant_id == tenant_id,
+            User.role_system == RoleSystem.EMPLOYEE,
+            User.is_active == True,
+        )
+    ).all()
+    missing_emps = [e for e in employees if str(e.id) not in result]
+    auto_ids = get_auto_submitted_user_ids_with_template(
+        session, [e.id for e in missing_emps], tenant_id
+    )
+    for emp in missing_emps:
+        if emp.id not in auto_ids:
+            continue
+        expanded = expand_auto_submitted_availability(
+            session, emp.id, tenant_id, week_start, week_end
+        )
+        if not expanded:
+            continue
+        result[str(emp.id)] = {
+            "user_id": str(emp.id),
+            "user_name": emp.full_name,
+            "entries": [
+                {
+                    "date": av.date.isoformat(),
+                    "shift_def_id": av.shift_def_id,
+                    "status": av.status.value if hasattr(av.status, "value") else str(av.status),
+                }
+                for av in expanded
+            ],
+        }
+
     return list(result.values())
 
 @router.get("/schedules/available-employees")
