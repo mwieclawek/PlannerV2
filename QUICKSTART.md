@@ -101,6 +101,7 @@ Manager danej restauracji zarządza swoim lokalem:
 4. **Odbiór (Pracownik)**:
    - Pracownik loguje się adresem e-mail i widzi w swoim panelu zmiany przypisane wyłącznie do jego stanowisk.
    - Może włączyć powiadomienia push w oknie dialogowym dzwoneczka (dostępne również jako aplikacja PWA na iOS/Android).
+   - W **Ustawieniach i preferencjach** może dostosować format wydarzeń Google Calendar (polskie presety z domyślnym `{rola} - {restauracja}` i listą `Na zmianie:`), skonfigurować stały szablon dyspozycyjności Pon-Nd (3 tryby, w tym automatyczne składanie), wybrać domyślne widoki oraz wyciszyć wybrane kategorie powiadomień.
 
 ## Docker (Produkcja)
 

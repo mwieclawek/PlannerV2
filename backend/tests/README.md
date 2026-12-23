@@ -19,7 +19,8 @@ backend/tests/
 ├── test_scheduler_unit.py         # Harmonogramowanie: generowanie, batch save, publikacja
 ├── test_solver_unit.py            # Solver CP-SAT: ograniczenia, odpoczynek 11h, kary
 ├── test_solver_edge_cases.py      # Przypadki brzegowe solvera
-├── test_solver_logic_scenarios.py # Miękkie limity godzinowe, przełomy miesięcy i 3-fazowa rotacja ról (15 testów)
+├── test_solver_logic_scenarios.py # Miękkie limity godzinowe, przełomy miesięcy, 3-fazowa rotacja ról, dłuższe zmiany i kolejność ról (17 testów)
+├── test_solver_preferences_edge_cases.py # Edge cases solvera: limit najdłuższej zmiany, kaskada ról, fallback szablonu E2E, round-trip JSON (21 testów)
 ├── test_pdf_export.py             # Generowanie raportu PDF z obecności
 ├── test_kds.py                    # KDS: silnik pacingu, monotoniczny sync batch, anti-ghosting
 ├── test_kds_api.py                # Integracja endpointu /pos/v2/kds/sync
@@ -27,10 +28,12 @@ backend/tests/
 ├── test_wfm_prediction_service.py # Prognozowanie popytu i analityka WFM
 ├── test_wfm_ops_modules.py        # Moduły operacyjne WFM (HACCP, checklisty, payroll)
 ├── test_google_calendar_sync.py   # Synchronizacja z Google Calendar
+├── test_employee_preferences.py   # Preferencje pracownika, Google Calendar, szablon Pon-Nd, powiadomienia
+├── test_employee_preferences_edge_cases.py # Edge cases preferencji, 7 kategorii powiadomień i spójność trybu auto-składania szablonu
 ├── test_monthly_hours.py          # Zestawienie godzin przepracowanych i zaplanowanych w miesiącu
 ├── test_worker_reliability.py     # Cykl życia WorkerJob, recovery.py, graceful shutdown i telemetria CP-SAT
 ├── test_hardening_and_features.py # Hardening (token_version, export-ticket, rate limit, ENABLE_POS_MODULE, CSV), email-only login, PDF grafiku, deadline i przypomnienia
-└── test_alembic_migrations.py     # Walidacja spójności drzewa migracji Alembic (323 passed, 13 skipped POS przy ENABLE_POS_MODULE=false)
+└── test_alembic_migrations.py     # Walidacja spójności drzewa migracji Alembic (360 passed, 13 skipped POS przy ENABLE_POS_MODULE=false)
 ```
 
 ## Uruchamianie

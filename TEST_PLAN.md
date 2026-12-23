@@ -30,6 +30,9 @@ backend/tests/
 ├── test_superadmin.py             # Testy panelu Superadmina, izolacji Tenantów, logów systemowych i RBAC
 ├── test_security_hardening.py     # Utwardzenie bezpieczeństwa: token_version, brak tokenów w odpowiedziach, ochrona eskalacji ról
 ├── test_hardening_and_features.py # Hardening produkcji (export-ticket, rate limit, ENABLE_POS_MODULE, CSV), email-only login, PDF grafiku, deadline i przypomnienia
+├── test_employee_preferences.py   # Preferencje pracownika, Google Calendar, szablon Pon-Nd, powiadomienia per kategoria
+├── test_employee_preferences_edge_cases.py # Edge cases preferencji, 7 kategorii powiadomień i spójności auto-składania szablonu
+├── test_solver_preferences_edge_cases.py # Edge cases solvera: zgoda na dłuższe zmiany, kolejność ról, fallback szablonu, round-trip JSON
 ├── test_sprint_2026_10_20.py      # Moduł zamknięcia dnia, wymóg checklisty, ukrywanie tip poolingu
 ├── test_user_update.py            # Aktualizacja użytkownika: dane, cele, is_active
 ├── test_scheduler_unit.py         # Scheduler: generowanie, batch save, publish
@@ -73,9 +76,11 @@ backend/tests/
 | Multi-Tenant & Sysadmin | `test_multi_tenant.py`, `test_sysadmin.py`, `test_superadmin_security.py` | Pełna izolacja tenantów, zarządzanie restauracjami, bezpieczeństwo logów |
 | Godziny Miesięczne | `test_monthly_hours.py` | Wyliczanie godzin przepracowanych (`Attendance`) i zaplanowanych (`Schedule`) w wybranym miesiącu dla zespołu i pracownika |
 | Niezawodność Workerów & Pure Engines | `test_worker_reliability.py` | Kontrakty DTO (`SolverInputDTO`/`SolverResultDTO`), cykl życia `WorkerJob`, `recover_stale_jobs`, graceful shutdown, klasyfikacja wąskich gardeł, samoleczenie `pandas`, testy kontraktów `requirements/` |
-| Scenariusze Solvera & Rotacja Ról | `test_solver_logic_scenarios.py` | 15 przypadków: miękkie progresywne limity godzinowe, przełomy miesięcy, idempotentność MTD, 3-fazowa rotacja ról (Chi-kwadrat 1D epigraph, pamięć MTD, FT vs PT, cross-shift, granice tygodni, JSON round-trip) |
+| Scenariusze Solvera & Rotacja Ról | `test_solver_logic_scenarios.py` | 17 przypadków: miękkie progresywne limity godzinowe, przełomy miesięcy, idempotentność MTD, 3-fazowa rotacja ról (Chi-kwadrat 1D epigraph, pamięć MTD, FT vs PT, cross-shift, granice tygodni, JSON round-trip), zgoda `prefer_longer_shifts`, opt-in `prefer_role_order` |
 | Inspektor Bazy Danych (Superadmin) | `test_sysadmin.py` | Metadane tabel, `resolve_fks`, maskowanie `[REDACTED]`, filtry/sortowanie/walidacja białych list, blokada 403 |
-| Hardening, PDF Grafiku & Deadline | `test_hardening_and_features.py` | `token_version`, `POST /manager/export-ticket`, `ENABLE_POS_MODULE=false`, neutralizacja CSV Formula Injection, walidacja tenanta w `update_availability`, email-only login, eksport PDF grafiku (`GET /manager/schedules/export/pdf`), status i przypomnienia dyspozycyjności (323 passed, 13 skipped POS) |
+| Hardening, PDF Grafiku & Deadline | `test_hardening_and_features.py` | `token_version`, `POST /manager/export-ticket`, `ENABLE_POS_MODULE=false`, neutralizacja CSV Formula Injection, walidacja tenanta w `update_availability`, email-only login, eksport PDF grafiku (`GET /manager/schedules/export/pdf`), status i przypomnienia dyspozycyjności |
+| Preferencje Pracownika & Szablon | `test_employee_preferences.py`, `test_employee_preferences_edge_cases.py` | Walidacja granic preferencji, odporność kolejności ról, `max_shift_duration_hours`, renderowanie Google Calendar (polskie presety, `Na zmianie:`, przypomnienia), CRUD szablonu Pon-Nd i statusy urlopów, 7 kategorii powiadomień oraz pełna spójność trybu auto-składania między pracownikiem, managerem, przypomnieniami i solverem |
+| Solver - Preferencje & Edge Cases | `test_solver_preferences_edge_cases.py` | 21 testów: limit najdłuższej zmiany (+/- 1 min), zmiany nocne, zespół mieszany, kolizje >30 min/enveloped, odpoczynek 11h, kaskada 3 ról, nieaktualne ID ról, bottleneck > priorytet, przełom miesięcy, fallback szablonu E2E, puste wejścia, `applicable_days`, cap 150%, kompatybilność wsteczna JSON (**360 passed, 13 skipped POS**) |
 
 ### Frontend (flutter test)
 
@@ -89,7 +94,8 @@ flutter test
 ```
 frontend/test/
 ├── api_error_handler_test.dart    # Testy ApiErrorHandler (walidacja haseł, mapowanie błędów Dio, Pydantic)
-├── availability_grid_test.dart    # Wielotygodniowy bufor draftów dyspozycyjności i zbiorczy zapis
+├── availability_grid_test.dart    # Wielotygodniowy bufor draftów, podwójny zapis, auto-fill szablonu, statusy urlopów i Odrzuć
+├── employee_settings_test.dart    # EmployeeSettingsScreen: presety GCal, kolejność ról, 3 tryby szablonu Pon-Nd, siatka 3-stanowa, MyScheduleScreen (52 passed)
 ├── router_splash_test.dart        # Start PWA (/splash), przekierowanie do /login i odporność na 401/FCM
 ├── web_push_test.dart             # Testy WebNotificationHelper, PushService i VAPID
 ├── home_tab_test.dart             # Testy widoku domowego managera

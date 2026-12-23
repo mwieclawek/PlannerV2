@@ -38,6 +38,7 @@ backend/
 │       ├── scheduler_service.py # Diff-based save_batch, selektywna publikacja i ShiftAuditLog
 │       ├── schedule_pdf_service.py # Eksport grafiku tygodniowego PDF (UTF-8 PL)
 │       ├── availability_reminder_service.py # Deadline i przypomnienia o dyspozycyjności
+│       ├── preferences_service.py # Preferencje pracownika, szablony Pon-Nd (3 tryby), Google Calendar, powiadomienia per kategoria
 │       ├── operations_service.py # Checklisty, HACCP PDF (UTF-8 PL), Payroll PDF/CSV (anti-formula injection)
 │       ├── rabbitmq_service.py  # Klient AMQP (aio-pika, kolejki trwałe, RPC)
 │       ├── wfm_prediction_service.py # Prognozy obłożenia i analityka WFM
@@ -47,8 +48,8 @@ backend/
 │       ├── wfm_analytics_worker.py # Worker analityczny i predykcyjny WFM
 │       ├── recovery.py         # Automatyczne odzyskiwanie zawieszonych zadań (WorkerJob)
 │       └── smoke_check.py      # Diagnostyka kontenerowa i E2E RabbitMQ RPC
-├── alembic/                    # Migracje bazy danych (m.in. 20261221_hardening_deadline)
-├── tests/                      # Zestaw testów automatycznych (323 passed, 13 skipped POS przy ENABLE_POS_MODULE=false)
+├── alembic/                    # Migracje bazy danych (m.in. 20261221_hardening_deadline, 20261223_employee_prefs)
+├── tests/                      # Zestaw testów automatycznych (360 passed, 13 skipped POS przy ENABLE_POS_MODULE=false)
 ├── seed_test_data.py           # Generator danych testowych
 ├── reset_db_alembic.py         # Reset bazy + migracje
 ├── requirements/               # Modularne zależności (base.txt, api.txt, worker.txt)
@@ -123,8 +124,10 @@ OR-Tools CP-SAT solver z regułami:
 - **Nakładanie zmian**: dozwolone do 30 minut (na przekazanie stanowiska).
 - **Odpoczynek dobowy**: minimalna przerwa 11 godzin między kolejnymi dniami pracy.
 - **Cele**: respektuje `target_hours_per_month` i `target_shifts_per_month`.
-- **Dostępność**: uwzględnia deklarowane preferencje (PREFERRED > NEUTRAL > UNAVAILABLE).
-- **Draft mode**: `solve(save=False)` — generuje szkic bez zapisu do bazy.
+- **Dostępność**: uwzględnia deklarowane preferencje (PREFERRED > AVAILABLE > UNAVAILABLE) oraz spójny fallback stałego szablonu (`RecurringAvailability`) dla pustych tygodni przy włączonym trybie automatycznego składania.
+- **Zgoda na dłuższe zmiany (`prefer_longer_shifts`)**: domyślnie twardy limit dzienny `<=` najdłuższa pojedyncza zmiana lokalu; włączenie zgody zdejmuje limit bez premiowania podwójnych zmian ponad podział obsady.
+- **Rotacja i kolejność ról**: 3-fazowa rotacja Chi-kwadrat (50/50 z pamięcią MTD) oraz opcjonalny `prefer_role_order` / `preferred_role_ids` zastępujący rotację dla wybranego pracownika.
+- **Draft mode**: `solve(save=False)` - generuje szkic bez zapisu do bazy.
 
 ## Główne Grupy API
 
@@ -177,7 +180,10 @@ OR-Tools CP-SAT solver z regułami:
 ### Employee (`/employee`)
 | Metoda | Endpoint | Opis |
 |--------|----------|------|
-| `GET/PUT` | `/employee/availability` | Moja dostępność na zmiany zgodne z rolami |
+| `GET/PUT` | `/employee/availability` | Moja dostępność na zmiany zgodne z rolami (uwzględnia tryb auto-składania szablonu) |
+| `GET/PUT` | `/employee/preferences` | Preferencje pracownika (Google Calendar, widoki, powiadomienia 7 kategorii, solver) |
+| `GET/PUT` | `/employee/availability/template` | Odczyt i zapis stałego szablonu dyspozycyjności (Pon-Nd) |
+| `POST` | `/employee/availability/template/apply` | Zastosowanie stałego szablonu do zakresu dat (pomija urlopy `APPROVED`/`PENDING`) |
 | `GET` | `/employee/my-schedule` | Mój grafik |
 | `GET` | `/employee/schedules/all` | Grafik całego zespołu |
 | `POST` | `/employee/attendance` | Rejestracja obecności |

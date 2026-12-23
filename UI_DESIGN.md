@@ -181,8 +181,17 @@ Pasek nawigacyjny z zakładkami:
 
 #### Availability View Tab
 - Siatka dni i zmian (widoczne wyłącznie zmiany zgodne z przypisanymi rolami pracownika)
-- Przełącznik statusu: Preferuję / Neutralnie / Niedostępny
-- Zapisywanie deklaracji dostępności
+- Przełącznik statusu: Chcę / Nie mogę oraz przycisk **„Wczytaj stały szablon”** / **„Edytuj szablon”**
+- Podwójny pasek zapisu przy wielu zmienionych tygodniach: **„Zapisz zmiany”** (ręcznie edytowane tygodnie do ostatnio edytowanego, z pominięciem nietkniętych tygodni z szablonu) oraz **„Zapisz wszystkie zmiany (do <data>)”**
+
+#### Employee Settings Screen (`EmployeeSettingsScreen`)
+- 5 kart konfiguracyjnych:
+  1. **Kalendarz Google**: podgląd na żywo, pole szablonu tytułu + drugi wiersz 4 presetów `ChoiceChip` (`{rola} - {restauracja}`, `{rola} ({zmiana})`, `{restauracja}: {rola}`, `{zmiana} • {rola} ({godziny})`), przełączniki pól opisu (w tym `Na zmianie:`), przypomnienia oraz ręczna synchronizacja.
+  2. **Preferencje grafiku i ról**: przełącznik zgody **„Zezwalaj na zmiany dłuższe niż X h”** (dynamiczny próg najdłuższej zmiany w lokalu) oraz opcjonalny checkbox **„Preferuj role w kolejności”** z listą przesuwania ról góra/dół (ukryty dla 1 roli).
+  3. **Stała dyspozycyjność (szablon Pon-Nd)**: 3-trybowy selektor (*Tylko szablon* / *Automatycznie wypełniaj (bez zapisu)* / *Automatycznie składaj dyspozycyjność według szablonu*) oraz siatka 3-stanowa z przyciskiem **„Zapisz stały szablon”**.
+  4. **Domyślne widoki**: zakładka startowa, domyślny zakres grafiku oraz widok całej załogi.
+  5. **Powiadomienia**: 7 niezależnych przełączników kategorii.
+- Etykiety przycisków `SegmentedButton` zabezpieczone przed zawijaniem i przycinaniem tekstu (`maxLines: 1`, `softWrap: false`, `overflow: TextOverflow.ellipsis`).
 
 #### Attendance Tab
 - Rejestracja obecności (check-in / check-out) z domyślnymi godzinami z grafiku

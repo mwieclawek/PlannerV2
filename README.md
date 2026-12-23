@@ -56,13 +56,14 @@ System wspiera wiele restauracji na pojedynczej instancji (model Tenant):
 
 | Moduł | Opis |
 |-------|------|
-| **Mój Grafik** | Kalendarz z opublikowanymi zmianami, lista współpracowników na zmianę, przełącznik widoku całego zespołu. |
-| **Dostępność** | Preferowany / Dostępny / Niedostępny — tygodniowy grid z **wielotygodniowym buforem draftów** (zbiorczy zapis bez utraty zmian przy zmianie tygodnia), ostrzeżeniem przy wyjściu z zakładki oraz **paskiem terminu składania dyspozycyjności**. |
+| **Mój Grafik** | Kalendarz z opublikowanymi zmianami, lista współpracowników na zmianę, przełącznik widoku całego zespołu (respektujący domyślne ustawienia pracownika). |
+| **Dostępność** | Dostępny / Niedostępny - tygodniowy grid z **wielotygodniowym buforem draftów** (podwójny przycisk `Zapisz zmiany` / `Zapisz wszystkie zmiany`), stałym szablonem Pon-Nd, ostrzeżeniem przy wyjściu z zakładki oraz **paskiem terminu składania dyspozycyjności**. |
+| **Ustawienia i preferencje** | Personalizacja `EmployeeSettingsScreen`: format wydarzeń Google Calendar (polskie presety `{rola} - {restauracja}`, opis z `Na zmianie:`, przypomnienia), 3-trybowy stały szablon dyspozycyjności (tylko szablon / auto-wypełnianie bez zapisu / automatyczne składanie), granularne powiadomienia (7 kategorii), domyślne widoki oraz zgoda na dłuższe zmiany i opcjonalna kolejność ról. |
 | **Obecność** | Rejestracja check-in / check-out z domyślnymi godzinami z grafiku oraz opcjonalną weryfikacją checklisty lokalu. |
 | **Wymiana i oddawanie zmian** | Zgłoszenie oddania na giełdę, bezpośrednia wymiana zmian z uprawnionym współpracownikiem (A <-> B) z priorytetowym powiadomieniem na ekranie głównym. |
 | **Urlopy** | Składanie wniosków urlopowych, śledzenie statusu. |
-| **Powiadomienia** | In-app + Push (FCM Android/iOS/Web) o publikacji grafiku, zmianach na giełdzie, urlopach. |
-| **Google Calendar** | Bezpieczna integracja z Google Calendar (OAuth 2.0 z trwałym tokenem odświeżającym offline). |
+| **Powiadomienia** | In-app + Push (FCM Android/iOS/Web) o publikacji grafiku, zmianach na giełdzie, urlopach - z możliwością wyciszenia per kategoria. |
+| **Google Calendar** | Bezpieczna integracja z Google Calendar (OAuth 2.0 z trwałym tokenem odświeżającym offline) oraz konfigurowalnym tytułem, opisem i przypomnieniem. |
 
 ### Moduł POS v2 / Kitchen Display System (KDS)
 
@@ -135,7 +136,7 @@ PlannerV2/
 │   │   ├── main.py                # FastAPI app + lifespan
 │   │   ├── contracts/             # Kontrakty DTO Pure Domain Engines (wfm.py)
 │   │   ├── models/                # Modularne modele SQLModel (base, tenant, users, scheduling, operations)
-│   │   ├── schemas/               # Modularne schematy Pydantic v2
+│   │   ├── schemas/               # Modularne schematy Pydantic v2 (w tym preferences.py)
 │   │   ├── database.py            # Konfiguracja bazy danych
 │   │   ├── auth_utils.py          # JWT + password hashing (pbkdf2_sha256)
 │   │   ├── routers/
@@ -153,6 +154,7 @@ PlannerV2/
 │   │   │   └── username_utils.py   # Automatyczne generowanie unikalnego username z e-maila
 │   │   └── services/
 │   │       ├── solver.py           # OR-Tools constraint solver
+│   │       ├── preferences_service.py # Preferencje pracownika, szablony Pon-Nd, Google Calendar, powiadomienia per kategoria
 │   │       ├── pos_service.py      # POS v2 logika biznesowa
 │   │       ├── kds_service.py      # KDS: monotonic sync + pacing engine
 │   │       ├── manager_service.py  # Logika biznesowa managera

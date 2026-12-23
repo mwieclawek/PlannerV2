@@ -142,6 +142,7 @@ Definiują liczbę pracowników na danej zmianie dla konkretnej roli.
    - Zdefiniowane zapotrzebowanie kadrowe
    - Miękkie, progresywne limity godzinowe i zmianowe liczone osobno dla każdego miesiąca kalendarzowego (z ostrzeżeniami `Nadgodziny` przy przekroczeniu celu)
    - **Zbalansowaną rotację stanowisk (ról)** z pamięcią dotychczasowych zmian w miesiącu i unikaniem długich serii na tym samym stanowisku (również na granicy tygodni)
+   - Indywidualne preferencje pracownika: zgodę na zmiany dłuższe niż najdłuższa pojedyncza zmiana lokalu (domyślnie twardy limit dzienny), opcjonalną kolejność preferowanych ról (zastępuje rotację 50/50 dla tej osoby) oraz spójny fallback stałego szablonu dyspozycyjności
    - Ochronę kodeksowego odpoczynku dobowego (minimum 11 godzin przerwy)
    - Dni obowiązywania zmian
 4. Wygenerowany grafik pojawia się jako **Szkic (Draft)** — nie jest jeszcze widoczny dla pracowników.
@@ -214,7 +215,7 @@ Dolny pasek nawigacyjny pracownika zawiera zakładki:
 ### 3.1 Mój Grafik
 
 - **Widok tygodniowy**: Prezentuje Twoje godziny pracy, stanowisko oraz współpracowników na danej zmianie.
-- **Przełącznik „Cała załoga"**: Umożliwia wgląd w grafik wszystkich pracowników lokalu.
+- **Przełącznik „Cała załoga"**: Umożliwia wgląd w grafik wszystkich pracowników lokalu (domyślny zakres i widok można ustawić w **Ustawieniach i preferencjach**).
 - **Oddanie zmiany na giełdę**: Kliknij swoją zmianę -> „Oddaj zmianę”. Zmiana trafi na giełdę, gdzie inny uprawniony pracownik może ją przejąć.
 - **Bezpośrednia wymiana zmian (Direct Swap)**: W widoku grafiku zespołu możesz zaproponować bezpośrednią wymianę zmiany współpracownikowi o tym samym stanowisku. Informacja o chęci wymiany pojawia się priorytetowo na ekranie głównym (Home) u Ciebie, u wskazanego pracownika oraz u Managera lokalu.
 - **Google Calendar**: W menu profilu możesz połączyć konto z Kalendarzem Google. Zmiany będą synchronizowane automatycznie w trybie offline.
@@ -230,7 +231,8 @@ Dolny pasek nawigacyjny pracownika zawiera zakładki:
 4. Kliknij komórkę, aby wybrać stan:
    - **Dostępny (zielony)**: Mogę pracować na tej zmianie.
    - **Niedostępny (czerwony)**: Nie mogę pracować na tej zmianie.
-5. Kliknij **„Zapisz zmiany"** (lub **„Zapisz wszystkie (N tyg.)"**), aby wysłać wszystkie tygodnie jednym kliknięciem. Potwierdzenia pojawiają się jako górne powiadomienie (`AppToast`) i nie zasłaniają przycisków. Przy próbie opuszczenia zakładki z niezapisanymi zmianami aplikacja wyświetli ostrzeżenie.
+5. Możesz też wczytać swój **stały szablon (Pon-Nd)** przyciskiem **„Wczytaj stały szablon”** albo skonfigurować go w **„Edytuj szablon”**.
+6. Gdy zmienisz kilka tygodni, na dolnym pasku dostępne są dwa przyciski: **„Zapisz zmiany”** (zapisuje ręcznie edytowane tygodnie do ostatnio edytowanego, z pominięciem nietkniętych tygodni wczytanych wyłącznie z szablonu) oraz **„Zapisz wszystkie zmiany (do <data>)”** (zapisuje wszystkie przygotowane tygodnie). Potwierdzenia pojawiają się jako górne powiadomienie (`AppToast`) i nie zasłaniają przycisków. Przy próbie opuszczenia zakładki z niezapisanymi zmianami aplikacja wyświetli ostrzeżenie.
 
 > **Ważne**: Brak złożenia dyspozycji na dany tydzień skutkuje nieprzypisaniem do żadnej zmiany przez algorytm.
 
@@ -256,6 +258,27 @@ Dolny pasek nawigacyjny pracownika zawiera zakładki:
 - Przeglądaj otwarte oferty oddania zmian zgłoszone przez innych pracowników.
 - System automatycznie oznacza brak kolizji czasowych oraz zgodność z Twoimi uprawnieniami stanowiskowymi.
 - Kliknięcie **„Przejmij"** natychmiast przenosi zmianę na Twoje konto i powiadamia Managera oraz oddającego.
+
+---
+
+### 3.5 Ustawienia i Preferencje Pracownika
+
+Ekran **„Ustawienia i preferencje”** (dostępny z panelu pracownika oraz przycisku **„Edytuj szablon”** w zakładce Dostępność) pozwala dopasować aplikację do własnych potrzeb:
+
+1. **Kalendarz Google**:
+   - Edytowalne pole tytułu z podglądem wydarzenia na żywo i 4 gotowymi polskimi presetami (`{rola} - {restauracja}`, `{rola} ({zmiana})`, `{restauracja}: {rola}`, `{zmiana} • {rola} ({godziny})`). Domyślny format to `{rola} - {restauracja}`.
+   - Przełączniki pól opisu: stanowisko, nazwa zmiany, nazwa lokalu, godziny zmiany, lista osób **„Na zmianie:”** (tylko opublikowane zmiany), adres lokalu jako lokalizacja oraz własne przypomnienie (domyślne Google Calendar, brak lub 15 min - 1 dzień przed zmianą).
+   - Przycisk **„Zsynchronizuj przyszłe zmiany”** do ręcznego odświeżenia wpisów.
+2. **Preferencje grafiku i ról**:
+   - **„Zezwalaj na zmiany dłuższe niż X h”**: domyślnie generator przydziela maksymalnie tyle godzin dziennie, ile trwa najdłuższa pojedyncza zmiana w lokalu. Włączenie daje zgodę na dwie zmiany jednego dnia, gdy wymaga tego obsada (bez preferowania ich ponad podział zmian).
+   - **„Preferuj role w kolejności”** (dla osób z więcej niż 1 rolą): po zaznaczeniu pozwala ułożyć własną kolejność stanowisk i zastępuje rotację 50/50 dla danego pracownika.
+3. **Stała dyspozycyjność (szablon Pon-Nd)**:
+   - Siatka tygodniowa z 3-stanowym przełączaniem komórki (`brak -> Chcę -> Nie mogę`) oraz 3 tryby działania:
+     - **Tylko szablon**: do ręcznego wczytania przyciskiem w zakładce Dostępność; puste tygodnie pozostają niezłożone.
+     - **Automatycznie wypełniaj (bez zapisu)**: po otwarciu pustego tygodnia szablon wypełnia siatkę jako wersję roboczą (wymaga kliknięcia **Zapisz**).
+     - **Automatycznie składaj dyspozycyjność według szablonu**: pusty tydzień jest automatycznie traktowany jako złożony według szablonu (z pominięciem dni urlopu) spójnie dla pracownika, managera, przypomnień i generatora grafiku. Ręczne zapisanie tygodnia zawsze ma pierwszeństwo.
+4. **Domyślne widoki**: wybór zakładki startowej, domyślnego zakresu grafiku (*Moje zmiany* / *Cała załoga*) oraz widoku całej załogi (*Siatka tygodniowa* / *Lista dzienna*).
+5. **Powiadomienia**: niezależne przełączniki (push + dzwonek w aplikacji) dla wszystkich 7 kategorii: opublikowany grafik, zmiany w grafiku, giełda zmian, urlopy, przypomnienia o dyspozycyjności, ogłoszenia zespołu i obecności.
 
 ---
 

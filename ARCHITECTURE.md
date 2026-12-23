@@ -125,7 +125,7 @@ Silniki obliczeniowe WFM zostały całkowicie odizolowane od warstwy bazy danych
 | Komponent | Lokalizacja | Rola w architekturze |
 |-----------|-------------|----------------------|
 | **Kontrakty WFM DTO** | `backend/app/contracts/wfm.py` | Ścisłe modele Pydantic v2 definiujące wejście i wyjście obliczeń: `SolverInputDTO`, `SolverResultDTO`, `DecisionExplanationDTO`, `SolverWeightsDTO`, `WfmPredictionInputDTO`, `WfmPredictionOutputDTO`. |
-| **Silnik CP-SAT** | `backend/app/services/solver.py` | Przyjmuje wyłącznie `SolverInputDTO` i zwraca `SolverResultDTO`. Wylicza optymalny grafik z miękkimi progresywnymi limitami miesięcznymi na przełomie miesięcy, **3-fazową zbalansowaną rotacją ról** (Faza 0 Anchor → Faza 1 Chi-kwadrat 1D epigraph → Faza 2 Role-Only Polish z `consecutive_same_role_penalty`), ostrzeżeniami `OVER_TARGET_WARNING`, pre-ładowaniem `_load_cp_model()`, telemetrią CP-SAT (`telemetry`) i wyjaśnieniami decyzji (`decisions`). |
+| **Silnik CP-SAT** | `backend/app/services/solver.py` | Przyjmuje wyłącznie `SolverInputDTO` i zwraca `SolverResultDTO`. Wylicza optymalny grafik z miękkimi progresywnymi limitami miesięcznymi na przełomie miesięcy, **3-fazową zbalansowaną rotacją ról** (Faza 0 Anchor -> Faza 1 Chi-kwadrat 1D epigraph -> Faza 2 Role-Only Polish z `consecutive_same_role_penalty`), zgodą `prefer_longer_shifts` (domyślny twardy limit dzienny `<=` najdłuższa pojedyncza zmiana lokalu; zgoda zdejmuje limit bez premiowania nad podziałem zmian), opcjonalnym priorytetem ról (`prefer_role_order` + `preferred_role_ids`, zastępuje rotację 50/50 dla pracownika), spójnym fallbackiem `RecurringAvailability`, ostrzeżeniami `OVER_TARGET_WARNING`, pre-ładowaniem `_load_cp_model()`, telemetrią CP-SAT (`telemetry`) i wyjaśnieniami decyzji (`decisions`). |
 | **Silnik Predykcji WFM** | `backend/app/services/wfm_prediction_service.py` | Przyjmuje `WfmPredictionInputDTO` i zwraca `WfmPredictionOutputDTO`. Oblicza prognozy ruchu gości, przychodów oraz wagi popytu bez otwierania połączeń do bazy danych. |
 | **Warstwa Orkiestracji** | `backend/app/workers/solver_worker.py`, `wfm_analytics_worker.py`, `scheduler_service.py` | Odpowiada za pobranie encji z PostgreSQL, zbudowanie obiektów DTO, wywołanie czystego silnika obliczeniowego oraz zapis wyników, logów `ShiftAuditLog` i statusu `WorkerJob` w bazie danych. |
 
@@ -137,8 +137,8 @@ Silniki obliczeniowe WFM zostały całkowicie odizolowane od warstwy bazy danych
 Monolityczne pliki modeli i schematów zostały rozdzielone na pakiety domenowe przy zachowaniu pełnej kompatybilności wstecznej eksportów w `__init__.py`:
 - `base.py` — wyliczenia (`RoleSystem`, `AvailabilityStatus`, `LeaveStatus`, `AttendanceStatus`) oraz klasy bazowe.
 - `tenant.py` — `Tenant`, `RestaurantConfig`, `RestaurantOpeningHour`.
-- `users.py` — `User`, `JobRole`, `UserJobRoleLink`, `UserDevice`, `Notification`.
-- `scheduling.py` — `ShiftDefinition`, `ShiftRoleLink`, `ShiftDefinitionDayLink`, `StaffingRequirement`, `Availability`, `Schedule`, `ShiftGiveaway`, `ShiftSwapRequest`, `LeaveRequest`, `ShiftAuditLog`.
+- `users.py` - `User`, `UserPreferences` (preferencje Google Calendar, powiadomień, widoków i solvera - migracja `20261223_employee_prefs`), `JobRole`, `UserJobRoleLink`, `UserDevice`, `Notification`.
+- `scheduling.py` - `ShiftDefinition`, `ShiftRoleLink`, `ShiftDefinitionDayLink`, `StaffingRequirement`, `Availability`, `RecurringAvailability` (stały szablon Pon-Nd, migracja `20261223_employee_prefs`), `Schedule`, `ShiftGiveaway`, `ShiftSwapRequest`, `LeaveRequest`, `ShiftAuditLog`.
 - `operations.py` — `Attendance`, `WfmPrediction`, `WorkerJob`, `ChecklistTemplate`, `ChecklistItem`, `ChecklistExecution`, `HaccpLogPoint`, `HaccpLog`, `Announcement`, `PayrollRecord`.
 - `pos_legacy.py` — odizolowane modele gastronomiczne POS/KDS (tymczasowo wyłączone z głównego kontekstu WFM).
 

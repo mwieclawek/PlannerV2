@@ -57,8 +57,9 @@ flutter run -d web-server --web-hostname=127.0.0.1 --web-port=5000 --dart-define
 - **Giełda (`giveaway_tab.dart`)**: Zarządzanie oddawanymi zmianami i sugerowane zastępstwa.
 
 ### Employee Dashboard (zakładki pracownicze)
-- **Mój Grafik (`my_schedule_screen.dart`)**: Opublikowane zmiany, przełącznik widoku całego zespołu, bezpośrednia wymiana zmian z uprawnionym współpracownikiem (A <-> B) z priorytetowym banerem na ekranie głównym.
-- **Dostępność (`AvailabilityGrid`)**: Tygodniowy grid dyspozycji na zmiany zgodne ze stanowiskiem z **wielotygodniowym buforem draftów**, ostrzeżeniem przy wyjściu z zakładki, górnymi powiadomieniami `AppToast`, **paskiem terminu składania dyspozycyjności** oraz wnioskami urlopowymi.
+- **Mój Grafik (`my_schedule_screen.dart`)**: Opublikowane zmiany, przełącznik widoku całego zespołu (respektujący domyślny zakres i widok z preferencji), bezpośrednia wymiana zmian z uprawnionym współpracownikiem (A <-> B) z priorytetowym banerem na ekranie głównym.
+- **Dostępność (`AvailabilityGrid`)**: Tygodniowy grid dyspozycji na zmiany zgodne ze stanowiskiem z **wielotygodniowym buforem draftów**, podwójnym paskiem zapisu (`Zapisz zmiany` / `Zapisz wszystkie zmiany (do <data>)`), wczytywaniem i auto-wypełnianiem stałego szablonu, ostrzeżeniem przy wyjściu z zakładki, górnymi powiadomieniami `AppToast`, **paskiem terminu składania dyspozycyjności** oraz wnioskami urlopowymi.
+- **Ustawienia i preferencje (`employee_settings_screen.dart`)**: Kalendarz Google (podgląd na żywo, 4 polskie presety tytułu z domyślnym `{rola} - {restauracja}`, opis z `Na zmianie:`, przypomnienia), zgoda na dłuższe zmiany i kolejność ról, stały szablon Pon-Nd z 3 trybami (*Tylko szablon* / *Automatycznie wypełniaj (bez zapisu)* / *Automatycznie składaj dyspozycyjność według szablonu*), domyślne widoki oraz 7 przełączników powiadomień.
 - **Obecność (`attendance_tab.dart`)**: Rejestracja check-in / check-out z domyślnymi godzinami z grafiku oraz opcjonalną weryfikacją checklisty lokalu.
 - **Giełda (`GiveawaysScreen`)**: Przegląd otwartych ofert i bezpieczne przejmowanie zmian bez konfliktów czasowych.
 
@@ -74,7 +75,7 @@ flutter run -d web-server --web-hostname=127.0.0.1 --web-port=5000 --dart-define
 ## Testowanie i Weryfikacja Jakości
 
 ```bash
-# Uruchomienie wszystkich testów
+# Uruchomienie wszystkich testów (52 passed)
 flutter test
 
 # Analiza statyczna kodu
