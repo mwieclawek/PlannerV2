@@ -13,12 +13,14 @@ from .users import (
     User,
     Notification,
     UserDevice,
+    UserPreferences,
 )
 from .scheduling import (
     AvailabilityStatus,
     ShiftDefinitionDayLink,
     ShiftDefinition,
     Availability,
+    RecurringAvailability,
     StaffingRequirement,
     Schedule,
     Shift,
@@ -87,11 +89,13 @@ __all__ = [
     "User",
     "Notification",
     "UserDevice",
+    "UserPreferences",
     # Scheduling & leave
     "AvailabilityStatus",
     "ShiftDefinitionDayLink",
     "ShiftDefinition",
     "Availability",
+    "RecurringAvailability",
     "StaffingRequirement",
     "Schedule",
     "Shift",

@@ -8,8 +8,22 @@ from ..database import get_session
 from ..models import User, Availability
 from ..auth_utils import get_current_user
 from ..schemas import AvailabilityUpdate, EmployeeScheduleResponse, GoogleAuthRequest, ScheduleResponse
+from ..schemas.preferences import (
+    RecurringAvailabilityApplyRequest,
+    RecurringAvailabilityBulkUpdate,
+    RecurringAvailabilityItem,
+    UserPreferencesResponse,
+    UserPreferencesUpdate,
+)
 from ..services.employee_service import EmployeeService
 from ..services.log_service import log_event
+from ..services.preferences_service import (
+    apply_recurring_template,
+    build_preferences_response,
+    get_recurring_template,
+    save_recurring_template,
+    update_user_preferences,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +108,55 @@ def update_availability(
 ):
     service.update_availability(current_user.id, updates)
     return {"status": "ok", "updated": len(updates)}
+
+
+@router.get("/preferences", response_model=UserPreferencesResponse)
+def get_my_preferences(
+    current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    return build_preferences_response(session, current_user)
+
+
+@router.put("/preferences", response_model=UserPreferencesResponse)
+def put_my_preferences(
+    payload: UserPreferencesUpdate,
+    current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    return update_user_preferences(session, current_user, payload)
+
+
+@router.get("/availability/template", response_model=List[RecurringAvailabilityItem])
+def get_my_availability_template(
+    current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    return get_recurring_template(session, current_user.id)
+
+
+@router.put("/availability/template", response_model=List[RecurringAvailabilityItem])
+def put_my_availability_template(
+    payload: RecurringAvailabilityBulkUpdate,
+    current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    return save_recurring_template(session, current_user, payload.items)
+
+
+@router.post("/availability/template/apply")
+def apply_my_availability_template(
+    payload: RecurringAvailabilityApplyRequest,
+    current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    return apply_recurring_template(
+        session,
+        current_user,
+        payload.start_date,
+        payload.end_date,
+        overwrite_existing=payload.overwrite_existing,
+    )
 
 @router.get("/my-schedule", response_model=List[EmployeeScheduleResponse])
 def get_my_schedule(

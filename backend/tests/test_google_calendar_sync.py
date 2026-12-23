@@ -119,7 +119,7 @@ def test_sync_schedule_to_calendar(session: Session, test_user_with_token: User,
     
     body = req["kwargs"]["json"]
     assert body["id"] == expected_event_id
-    assert "Zmiana" in body["summary"]
+    assert "Kelner" in body["summary"]
     assert "Poranna" in body["description"]
     assert "2026-09-25T08:00:00" in body["start"]["dateTime"]
     assert "2026-09-25T16:00:00" in body["end"]["dateTime"]
@@ -239,7 +239,7 @@ def test_sync_schedule_summary_with_restaurant_config(session: Session, test_use
     assert result is True
     assert len(captured_requests) == 1
     body = captured_requests[0]["json"]
-    assert body["summary"] == "Zmiana Trattoria Test"
+    assert body["summary"] == "Kelner — Trattoria Test"
     assert "Poranna" in body["description"]
 
 

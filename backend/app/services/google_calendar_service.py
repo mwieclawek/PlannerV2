@@ -10,6 +10,7 @@ from sqlmodel import Session, select
 
 from ..models import User, Schedule, ShiftDefinition, JobRole, RestaurantConfig
 from .log_service import log_event
+from .preferences_service import get_user_preferences, render_gcal_event
 
 logger = logging.getLogger(__name__)
 
@@ -154,21 +155,49 @@ class GoogleCalendarService:
         if not config:
             config = self.session.exec(select(RestaurantConfig)).first()
         restaurant_name = config.name.strip() if (config and config.name and config.name.strip()) else "RestoPlan"
+        restaurant_address = getattr(config, "address", None) if config else None
 
-        return {
+        prefs = get_user_preferences(self.session, user)
+        coworkers: List[str] = []
+        if prefs.gcal_include_coworkers:
+            cw_q = (
+                select(User.full_name)
+                .join(Schedule, Schedule.user_id == User.id)
+                .where(
+                    Schedule.date == schedule.date,
+                    Schedule.shift_def_id == schedule.shift_def_id,
+                    Schedule.is_published == True,
+                    Schedule.user_id != user.id,
+                )
+            )
+            if getattr(user, "tenant_id", None) is not None:
+                cw_q = cw_q.where(User.tenant_id == user.tenant_id)
+            cw_names = {n.strip() for n in self.session.exec(cw_q).all() if n and n.strip()}
+            coworkers = sorted(cw_names)
+
+        hours_str = f"{shift.start_time.strftime('%H:%M')} - {shift.end_time.strftime('%H:%M')}"
+        rendered = render_gcal_event(
+            prefs=prefs,
+            role_name=role_name,
+            shift_name=shift.name,
+            restaurant_name=restaurant_name,
+            hours_str=hours_str,
+            address=restaurant_address,
+            coworkers=coworkers,
+        )
+
+        event_body: Dict[str, Any] = {
             "id": f"plannerv2{schedule.id.hex}",
-            "summary": f"Zmiana {restaurant_name}",
-            "description": (
-                f"Grafik pracy: {restaurant_name}\n"
-                f"Stanowisko: {role_name}\n"
-                f"Zmiana: {shift.name}\n"
-                f"Godziny: {shift.start_time.strftime('%H:%M')} - {shift.end_time.strftime('%H:%M')}"
-            ),
+            "summary": rendered["summary"],
+            "description": rendered["description"],
             # RFC3339 with explicit offset + IANA zone
             "start": {"dateTime": start_dt.isoformat(), "timeZone": "Europe/Warsaw"},
             "end": {"dateTime": end_dt.isoformat(), "timeZone": "Europe/Warsaw"},
-            "reminders": {"useDefault": True},
+            "reminders": rendered["reminders"],
         }
+        if "location" in rendered:
+            event_body["location"] = rendered["location"]
+        return event_body
 
     @staticmethod
     def _parse_iso_dt(val: Optional[str]) -> Optional[datetime]:
@@ -225,6 +254,7 @@ class GoogleCalendarService:
                     or ev_summary == target_summary
                     or ev_summary.startswith("Zmiana ")
                     or "Grafik pracy:" in ev_desc
+                    or "Stanowisko:" in ev_desc
                 )
                 if not is_planner_event:
                     continue

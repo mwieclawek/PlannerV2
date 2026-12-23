@@ -154,4 +154,45 @@ class UserDevice(SQLModel, table=True):
     user: User = Relationship(back_populates="devices")
 
 
+class UserPreferences(SQLModel, table=True):
+    __tablename__ = "user_preferences"
+    user_id: UUID = Field(primary_key=True, foreign_key="user.id")
+    tenant_id: Optional[int] = Field(default=None, foreign_key="restaurantconfig.id", index=True)
+
+    # Google Calendar formatting
+    gcal_title_template: str = Field(default="{role} — {restaurant}", max_length=120)
+    gcal_include_role: bool = Field(default=True)
+    gcal_include_shift_name: bool = Field(default=True)
+    gcal_include_restaurant_name: bool = Field(default=True)
+    gcal_include_hours: bool = Field(default=True)
+    gcal_include_coworkers: bool = Field(default=False)
+    gcal_include_address: bool = Field(default=True)
+    gcal_reminder_minutes: Optional[int] = Field(default=None, sa_column=Column(Integer, nullable=True))
+
+    # UI defaults
+    default_schedule_scope: str = Field(default="my", max_length=16)
+    default_team_view_mode: str = Field(default="grid", max_length=16)
+    default_start_tab: int = Field(default=0)
+
+    # Recurring availability template behavior
+    auto_fill_availability_from_template: bool = Field(default=False)
+    use_template_as_solver_fallback: bool = Field(default=False)
+
+    # Granular notification toggles
+    notify_schedule_published: bool = Field(default=True)
+    notify_shift_changes: bool = Field(default=True)
+    notify_giveaways: bool = Field(default=True)
+    notify_leaves: bool = Field(default=True)
+    notify_availability_reminders: bool = Field(default=True)
+    notify_announcements: bool = Field(default=True)
+    notify_attendance: bool = Field(default=True)
+
+    # Solver personal preferences
+    prefer_longer_shifts: bool = Field(default=False)
+    prefer_role_order: bool = Field(default=False)
+    preferred_role_ids_json: str = Field(default="[]")
+
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
 register_tenant_listener(User, JobRole)

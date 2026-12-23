@@ -160,4 +160,17 @@ class AvailabilityReminderLog(SQLModel, table=True):
     sent_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
+class RecurringAvailability(SQLModel, table=True):
+    __tablename__ = "recurring_availability"
+    __table_args__ = (
+        UniqueConstraint("user_id", "day_of_week", "shift_def_id", name="uq_recurring_avail_user_day_shift"),
+    )
+
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    user_id: UUID = Field(foreign_key="user.id", index=True)
+    day_of_week: int = Field(index=True)  # 0=Monday .. 6=Sunday
+    shift_def_id: int = Field(foreign_key="shiftdefinition.id")
+    status: AvailabilityStatus
+
+
 register_tenant_listener(ShiftDefinition, ShiftAuditLog, AvailabilityReminderLog)
