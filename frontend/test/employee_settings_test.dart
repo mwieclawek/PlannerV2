@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/models/models.dart';
 import 'package:frontend/providers/providers.dart';
 import 'package:frontend/screens/employee/employee_settings_screen.dart';
+import 'package:frontend/screens/employee/my_schedule_screen.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/widgets/availability_grid.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -289,4 +290,299 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
+
+  testWidgets(
+    'Single-role employee hides Preferuj role w kolejności and formats integer max hours',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final fakeApi = _FakePreferencesApi();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            apiServiceProvider.overrideWithValue(fakeApi),
+            employeePreferencesProvider.overrideWith(
+              (ref) async => const UserPreferencesModel(
+                maxShiftDurationHours: 8.0,
+                assignedRoles: [
+                  EmployeeAssignedRoleItem(id: 1, name: 'Kelner', colorHex: '#2196F3'),
+                ],
+                preferredRoleIds: [1],
+              ),
+            ),
+          ],
+          child: const MaterialApp(home: EmployeeSettingsScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Zezwalaj na zmiany dłuższe niż 8 h'), findsOneWidget);
+      expect(find.text('Preferuj role w kolejności'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    '3-role priority reorder enforces top/bottom disabled bounds and saves exact order',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 1800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final fakeApi = _FakePreferencesApi();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            apiServiceProvider.overrideWithValue(fakeApi),
+            employeePreferencesProvider.overrideWith(
+              (ref) async => const UserPreferencesModel(
+                maxShiftDurationHours: 8.5,
+                assignedRoles: [
+                  EmployeeAssignedRoleItem(id: 1, name: 'Kelner', colorHex: '#2196F3'),
+                  EmployeeAssignedRoleItem(id: 2, name: 'Barista', colorHex: '#795548'),
+                  EmployeeAssignedRoleItem(id: 3, name: 'Kucharz', colorHex: '#F44336'),
+                ],
+                preferredRoleIds: [1, 2, 3],
+              ),
+            ),
+          ],
+          child: const MaterialApp(home: EmployeeSettingsScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Preferuj role w kolejności'));
+      await tester.pumpAndSettle();
+
+      final upButtons = tester
+          .widgetList<IconButton>(
+            find.byWidgetPredicate(
+              (w) => w is IconButton && w.tooltip == 'Przesuń w górę',
+            ),
+          )
+          .toList();
+      final downButtons = tester
+          .widgetList<IconButton>(
+            find.byWidgetPredicate(
+              (w) => w is IconButton && w.tooltip == 'Przesuń w dół',
+            ),
+          )
+          .toList();
+      expect(upButtons.length, equals(3));
+      expect(upButtons.first.onPressed, isNull);
+      expect(downButtons.last.onPressed, isNull);
+
+      // Move Kucharz (index 2) up twice -> [3, 1, 2]
+      await tester.tap(find.byTooltip('Przesuń w górę').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Przesuń w górę').at(1));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Zapisz'));
+      await tester.pumpAndSettle();
+      expect(fakeApi.lastSavedPrefs!['preferred_role_ids'], equals([3, 1, 2]));
+
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'Legacy English preview, preset/placeholder chips, longer shift toggle, and notification mute persist',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 2600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final fakeApi = _FakePreferencesApi();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            apiServiceProvider.overrideWithValue(fakeApi),
+            employeePreferencesProvider.overrideWith(
+              (ref) async => const UserPreferencesModel(
+                gcalTitleTemplate: '{role} | {restaurant}',
+                maxShiftDurationHours: 8.5,
+                assignedRoles: [
+                  EmployeeAssignedRoleItem(id: 1, name: 'Kelner', colorHex: '#2196F3'),
+                  EmployeeAssignedRoleItem(id: 2, name: 'Barista', colorHex: '#795548'),
+                ],
+                preferredRoleIds: [1, 2],
+              ),
+            ),
+          ],
+          child: const MaterialApp(home: EmployeeSettingsScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Legacy English template renders cleanly
+      expect(find.text('Kelner | Restauracja'), findsOneWidget);
+
+      // Preset ChoiceChip updates template & live preview
+      await tester.tap(find.text('{rola} ({zmiana})'));
+      await tester.pumpAndSettle();
+      expect(find.text('Kelner (Poranna)'), findsOneWidget);
+
+      // Placeholder ActionChip appends {godziny}
+      await tester.tap(find.text('Godziny ({godziny})'));
+      await tester.pumpAndSettle();
+      expect(find.text('Kelner (Poranna) 08:00 - 16:00'), findsOneWidget);
+
+      // Toggle longer shifts permission ON
+      await tester.tap(find.text('Zezwalaj na zmiany dłuższe niż 8.5 h'));
+      await tester.pumpAndSettle();
+
+      // Mute announcements (scroll into view on smaller viewports)
+      await tester.scrollUntilVisible(
+        find.text('Ogłoszenia zespołu'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Ogłoszenia zespołu'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Zapisz'));
+      await tester.pumpAndSettle();
+
+      expect(fakeApi.lastSavedPrefs!['gcal_title_template'], equals('{rola} ({zmiana}) {godziny}'));
+      expect(fakeApi.lastSavedPrefs!['prefer_longer_shifts'], isTrue);
+      expect(fakeApi.lastSavedPrefs!['notify_announcements'], isFalse);
+
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'Recurring template grid cycles 3 states, saves exact payload, and clears cleanly',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final fakeApi = _FakePreferencesApi();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [apiServiceProvider.overrideWithValue(fakeApi)],
+          child: const MaterialApp(home: EmployeeSettingsScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Initial template has Mon (dow=0) = AVAILABLE (Icons.check)
+      expect(find.byIcon(Icons.check), findsOneWidget);
+      await tester.ensureVisible(find.byIcon(Icons.check));
+      // Tap Mon -> UNAVAILABLE (Icons.block)
+      await tester.tap(find.byIcon(Icons.check));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.block), findsOneWidget);
+
+      // Tap Tue (first Icons.add) -> AVAILABLE (Icons.check)
+      await tester.tap(find.byIcon(Icons.add).first);
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('Zapisz stały szablon'));
+      await tester.tap(find.text('Zapisz stały szablon'));
+      await tester.pumpAndSettle();
+
+      expect(fakeApi.lastSavedTemplate, isNotNull);
+      final savedByDow = {
+        for (final item in fakeApi.lastSavedTemplate!) item.dayOfWeek: item.status
+      };
+      expect(savedByDow[0], equals(AvailabilityStatus.unavailable));
+      expect(savedByDow[1], equals(AvailabilityStatus.available));
+
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+
+      // Clear grid and save empty template
+      await tester.tap(find.text('Wyczyść siatkę'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Zapisz stały szablon'));
+      await tester.pumpAndSettle();
+      expect(fakeApi.lastSavedTemplate, isEmpty);
+
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'MyScheduleScreen applies defaultScheduleScope=team preference on load',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final fakeApi = _FakeScheduleApi();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            apiServiceProvider.overrideWithValue(fakeApi),
+            employeePreferencesProvider.overrideWith(
+              (ref) async => const UserPreferencesModel(
+                defaultScheduleScope: 'team',
+                defaultTeamViewMode: 'list',
+              ),
+            ),
+          ],
+          child: const MaterialApp(home: Scaffold(body: MyScheduleScreen())),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(fakeApi.teamScheduleCalls, greaterThanOrEqualTo(1));
+    },
+  );
+}
+
+class _FakeScheduleApi extends ApiService {
+  _FakeScheduleApi() : super('http://test.local');
+
+  int teamScheduleCalls = 0;
+
+  @override
+  Future<List<EmployeeScheduleEntry>> getEmployeeSchedule(
+    DateTime start,
+    DateTime end,
+  ) async =>
+      const [];
+
+  @override
+  Future<List<ScheduleEntry>> getTeamSchedule(
+    DateTime start,
+    DateTime end,
+  ) async {
+    teamScheduleCalls++;
+    return const [];
+  }
+
+  @override
+  Future<Map<String, dynamic>> getScheduleSummary({
+    required int year,
+    required int month,
+    DateTime? weekStart,
+    DateTime? weekEnd,
+  }) async =>
+      const {};
+
+  @override
+  Future<List<AnnouncementModel>> getEmployeeAnnouncements() async => const [];
+
+  @override
+  Future<Map<String, dynamic>> getMissingAttendance() async =>
+      const {'missing': []};
+
+  @override
+  Future<List<Map<String, dynamic>>> getEmployeeGiveaways() async => const [];
+
+  @override
+  Future<List<ShiftDefinition>> getShifts({bool allShifts = false}) async =>
+      const [];
+
+  @override
+  Future<List<JobRole>> getRoles() async => const [];
 }
