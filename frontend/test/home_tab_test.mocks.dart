@@ -182,6 +182,12 @@ class _FakeLaborCostSimulation_28 extends _i1.SmartFake
     : super(parent, parentInvocation);
 }
 
+class _FakeUserPreferencesModel_29 extends _i1.SmartFake
+    implements _i3.UserPreferencesModel {
+  _FakeUserPreferencesModel_29(Object parent, Invocation parentInvocation)
+    : super(parent, parentInvocation);
+}
+
 /// A class which mocks [ApiService].
 ///
 /// See the documentation for Mockito's code generation for more information.
@@ -2496,4 +2502,75 @@ class MockApiService extends _i1.Mock implements _i4.ApiService {
             ),
           )
           as _i6.Future<_i3.LaborCostSimulation>);
+
+  @override
+  _i6.Future<_i3.UserPreferencesModel> getEmployeePreferences() =>
+      (super.noSuchMethod(
+            Invocation.method(#getEmployeePreferences, []),
+            returnValue: _i6.Future<_i3.UserPreferencesModel>.value(
+              _FakeUserPreferencesModel_29(
+                this,
+                Invocation.method(#getEmployeePreferences, []),
+              ),
+            ),
+          )
+          as _i6.Future<_i3.UserPreferencesModel>);
+
+  @override
+  _i6.Future<_i3.UserPreferencesModel> updateEmployeePreferences(
+    Map<String, dynamic>? data,
+  ) =>
+      (super.noSuchMethod(
+            Invocation.method(#updateEmployeePreferences, [data]),
+            returnValue: _i6.Future<_i3.UserPreferencesModel>.value(
+              _FakeUserPreferencesModel_29(
+                this,
+                Invocation.method(#updateEmployeePreferences, [data]),
+              ),
+            ),
+          )
+          as _i6.Future<_i3.UserPreferencesModel>);
+
+  @override
+  _i6.Future<List<_i3.RecurringAvailabilityItemModel>>
+  getAvailabilityTemplate() =>
+      (super.noSuchMethod(
+            Invocation.method(#getAvailabilityTemplate, []),
+            returnValue:
+                _i6.Future<List<_i3.RecurringAvailabilityItemModel>>.value(
+                  <_i3.RecurringAvailabilityItemModel>[],
+                ),
+          )
+          as _i6.Future<List<_i3.RecurringAvailabilityItemModel>>);
+
+  @override
+  _i6.Future<List<_i3.RecurringAvailabilityItemModel>> saveAvailabilityTemplate(
+    List<_i3.RecurringAvailabilityItemModel>? items,
+  ) =>
+      (super.noSuchMethod(
+            Invocation.method(#saveAvailabilityTemplate, [items]),
+            returnValue:
+                _i6.Future<List<_i3.RecurringAvailabilityItemModel>>.value(
+                  <_i3.RecurringAvailabilityItemModel>[],
+                ),
+          )
+          as _i6.Future<List<_i3.RecurringAvailabilityItemModel>>);
+
+  @override
+  _i6.Future<Map<String, dynamic>> applyAvailabilityTemplate(
+    DateTime? startDate,
+    DateTime? endDate, {
+    bool? overwriteExisting = false,
+  }) =>
+      (super.noSuchMethod(
+            Invocation.method(
+              #applyAvailabilityTemplate,
+              [startDate, endDate],
+              {#overwriteExisting: overwriteExisting},
+            ),
+            returnValue: _i6.Future<Map<String, dynamic>>.value(
+              <String, dynamic>{},
+            ),
+          )
+          as _i6.Future<Map<String, dynamic>>);
 }

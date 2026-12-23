@@ -22,6 +22,7 @@ class _MyScheduleScreenState extends ConsumerState<MyScheduleScreen> {
   List<ScheduleEntry> _teamEntries = [];
   Map<String, dynamic>? _summary;
   bool _teamGridView = true;
+  bool _appliedSchedulePrefs = false;
   List<AnnouncementModel> _unreadAnnouncements = [];
   List<Map<String, dynamic>> _missingAttendances = [];
   List<Map<String, dynamic>> _directSwapProposals = [];
@@ -39,6 +40,22 @@ class _MyScheduleScreenState extends ConsumerState<MyScheduleScreen> {
     _loadSchedule();
     _loadSummary();
     _loadHomeExtras();
+    _applyPreferredScheduleView();
+  }
+
+  Future<void> _applyPreferredScheduleView() async {
+    try {
+      final prefs = await ref.read(employeePreferencesProvider.future);
+      if (!mounted || _appliedSchedulePrefs) return;
+      _appliedSchedulePrefs = true;
+      final wantTeam = prefs.defaultScheduleScope == 'team';
+      final wantGrid = prefs.defaultTeamViewMode != 'list';
+      setState(() {
+        _teamGridView = wantGrid;
+        if (wantTeam) _showCoworkers = true;
+      });
+      if (wantTeam) _loadTeamSchedule();
+    } catch (_) {}
   }
 
   Future<void> _loadHomeExtras() async {

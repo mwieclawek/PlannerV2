@@ -1901,6 +1901,67 @@ class ApiService {
       Map<String, dynamic>.from(response.data as Map),
     );
   }
+
+  // ── Employee Personalization & Preferences ─────────────────────────────────
+
+  Future<UserPreferencesModel> getEmployeePreferences() async {
+    final response = await _dio.get('/employee/preferences');
+    return UserPreferencesModel.fromJson(
+      Map<String, dynamic>.from(response.data as Map),
+    );
+  }
+
+  Future<UserPreferencesModel> updateEmployeePreferences(
+    Map<String, dynamic> data,
+  ) async {
+    final response = await _dio.put('/employee/preferences', data: data);
+    return UserPreferencesModel.fromJson(
+      Map<String, dynamic>.from(response.data as Map),
+    );
+  }
+
+  Future<List<RecurringAvailabilityItemModel>> getAvailabilityTemplate() async {
+    final response = await _dio.get('/employee/availability/template');
+    return (response.data as List)
+        .map(
+          (e) => RecurringAvailabilityItemModel.fromJson(
+            Map<String, dynamic>.from(e as Map),
+          ),
+        )
+        .toList();
+  }
+
+  Future<List<RecurringAvailabilityItemModel>> saveAvailabilityTemplate(
+    List<RecurringAvailabilityItemModel> items,
+  ) async {
+    final response = await _dio.put(
+      '/employee/availability/template',
+      data: {'items': items.map((e) => e.toJson()).toList()},
+    );
+    return (response.data as List)
+        .map(
+          (e) => RecurringAvailabilityItemModel.fromJson(
+            Map<String, dynamic>.from(e as Map),
+          ),
+        )
+        .toList();
+  }
+
+  Future<Map<String, dynamic>> applyAvailabilityTemplate(
+    DateTime startDate,
+    DateTime endDate, {
+    bool overwriteExisting = false,
+  }) async {
+    final response = await _dio.post(
+      '/employee/availability/template/apply',
+      data: {
+        'start_date': startDate.toIso8601String().split('T')[0],
+        'end_date': endDate.toIso8601String().split('T')[0],
+        'overwrite_existing': overwriteExisting,
+      },
+    );
+    return Map<String, dynamic>.from(response.data as Map);
+  }
 }
 
 

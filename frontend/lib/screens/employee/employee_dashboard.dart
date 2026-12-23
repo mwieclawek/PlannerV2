@@ -13,6 +13,7 @@ import 'attendance_tab.dart';
 import 'employee_giveaway_tab.dart';
 import 'leave_requests_tab.dart';
 import 'employee_operations_tab.dart';
+import 'employee_settings_screen.dart';
 import '../../widgets/help_dialog.dart';
 import '../../widgets/notification_bell.dart';
 import '../../widgets/hover_sidebar_scaffold.dart';
@@ -35,12 +36,23 @@ class _EmployeeDashboardState extends ConsumerState<EmployeeDashboard>
   late final TabController _availabilitySubTabController;
   int _availabilitySubTabIndex = 0;
   bool _isGuardingSubTab = false;
+  bool _appliedDefaultTab = false;
 
   @override
   void initState() {
     super.initState();
     _availabilitySubTabController = TabController(length: 2, vsync: this);
     _availabilitySubTabController.addListener(_onAvailabilitySubTabChanged);
+    Future.microtask(() async {
+      try {
+        final prefs = await ref.read(employeePreferencesProvider.future);
+        if (!mounted || _appliedDefaultTab) return;
+        _appliedDefaultTab = true;
+        if (prefs.defaultStartTab >= 0 && prefs.defaultStartTab <= 4) {
+          setState(() => _selectedIndex = prefs.defaultStartTab);
+        }
+      } catch (_) {}
+    });
   }
 
   @override
@@ -853,6 +865,17 @@ class _EmployeeDashboardState extends ConsumerState<EmployeeDashboard>
         actions: [
           const NotificationBell(),
           IconButton(
+            icon: const Icon(Icons.tune_rounded),
+            tooltip: 'Ustawienia i preferencje',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const EmployeeSettingsScreen(),
+                ),
+              );
+            },
+          ),
+          IconButton(
             icon: const Icon(Icons.help_outline),
             tooltip: 'Pomoc',
             onPressed: () {
@@ -863,6 +886,12 @@ class _EmployeeDashboardState extends ConsumerState<EmployeeDashboard>
             onSelected: (value) async {
               if (value == 'logout') {
                 await ref.read(authProvider.notifier).logout();
+              } else if (value == 'settings') {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const EmployeeSettingsScreen(),
+                  ),
+                );
               } else if (value == 'my_account') {
                 _showMyAccountDialog();
               } else if (value == 'password') {
@@ -898,6 +927,16 @@ class _EmployeeDashboardState extends ConsumerState<EmployeeDashboard>
                       Icon(Icons.account_circle, color: Colors.grey),
                       SizedBox(width: 8),
                       Text('Moje konto'),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem<String>(
+                  value: 'settings',
+                  child: Row(
+                    children: [
+                      Icon(Icons.tune_rounded, color: Colors.grey),
+                      SizedBox(width: 8),
+                      Text('Ustawienia i preferencje'),
                     ],
                   ),
                 ),

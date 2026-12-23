@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import '../models/models.dart';
 import '../providers/providers.dart';
+import '../screens/employee/employee_settings_screen.dart';
 import '../utils/app_toast.dart';
 
 class AvailabilityGrid extends ConsumerStatefulWidget {
@@ -140,6 +141,19 @@ class AvailabilityGridState extends ConsumerState<AvailabilityGrid> {
           _isEditing = !_hasExistingData;
         }
       });
+
+      // Auto-fill empty weeks from recurring template if enabled in preferences
+      if (!_draftByWeek.containsKey(weekKey) && !_hasExistingData) {
+        try {
+          final prefs = await ref.read(employeePreferencesProvider.future);
+          if (prefs.autoFillAvailabilityFromTemplate &&
+              mounted &&
+              _currentWeekKey == weekKey &&
+              !_draftByWeek.containsKey(weekKey)) {
+            await _loadTemplateIntoCurrentWeek(silentIfEmpty: true);
+          }
+        } catch (_) {}
+      }
       _syncUnsavedProvider();
     } catch (_) {
       if (!mounted || _currentWeekKey != weekKey) return;
@@ -309,6 +323,82 @@ class AvailabilityGridState extends ConsumerState<AvailabilityGrid> {
     }
   }
 
+  Future<void> _loadTemplateIntoCurrentWeek({bool silentIfEmpty = false}) async {
+    try {
+      final template = await ref.read(availabilityTemplateProvider.future);
+      if (!mounted) return;
+      if (template.isEmpty) {
+        if (!silentIfEmpty) {
+          AppToast.show(
+            context,
+            'Brak zapisanego stałego szablonu — ustaw go w preferencjach',
+            type: ToastType.info,
+          );
+        }
+        return;
+      }
+
+      final weekStart = DateTime(
+        widget.weekStart.year,
+        widget.weekStart.month,
+        widget.weekStart.day,
+      );
+      final weekKey = _weekKeyFor(weekStart);
+      final blocked = _leaveBlockedByWeek[weekKey] ?? _leaveBlockedDates;
+      final shiftIds = widget.shifts.map((s) => s.id).toSet();
+
+      final newDraft = Map<String, AvailabilityStatus>.from(_localAvailability);
+      int applied = 0;
+      for (int i = 0; i < 7; i++) {
+        final d = weekStart.add(Duration(days: i));
+        final dStr = d.toIso8601String().split('T')[0];
+        if (blocked.contains(dStr)) continue;
+        final dow = d.weekday - 1; // 0=Mon .. 6=Sun
+        for (final item in template) {
+          if (item.dayOfWeek == dow && shiftIds.contains(item.shiftDefId)) {
+            newDraft['${dStr}_${item.shiftDefId}'] = item.status;
+            applied++;
+          }
+        }
+      }
+
+      if (applied == 0) {
+        if (!silentIfEmpty) {
+          AppToast.show(
+            context,
+            'Szablon nie zawiera zmian pasujących do tego tygodnia',
+            type: ToastType.info,
+          );
+        }
+        return;
+      }
+
+      setState(() {
+        _localAvailability
+          ..clear()
+          ..addAll(newDraft);
+        _draftByWeek[weekKey] = Map<String, AvailabilityStatus>.from(newDraft);
+        _dirtyWeeks.add(weekKey);
+        _dirtyWeekStarts[weekKey] = weekStart;
+        _isEditing = true;
+      });
+      _syncUnsavedProvider();
+      AppToast.show(
+        context,
+        'Wczytano stały szablon ($applied pozycji) — kliknij Zapisz',
+        type: ToastType.info,
+      );
+    } catch (e) {
+      if (!silentIfEmpty && mounted) {
+        AppToast.show(
+          context,
+          'Błąd wczytywania szablonu: $e',
+          type: ToastType.error,
+        );
+      }
+    }
+  }
+
   String _formatDirtyWeeksLabel() {
     final sortedKeys = _dirtyWeeks.toList()..sort();
     final labels = sortedKeys.map((k) {
@@ -401,55 +491,45 @@ class AvailabilityGridState extends ConsumerState<AvailabilityGrid> {
         // Action buttons row
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16.0),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.end,
             children: [
+              OutlinedButton.icon(
+                onPressed: () => _loadTemplateIntoCurrentWeek(),
+                icon: const Icon(Icons.repeat_rounded, size: 17),
+                label: const Text('Wczytaj stały szablon'),
+              ),
+              TextButton.icon(
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const EmployeeSettingsScreen(),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.tune_rounded, size: 17),
+                label: const Text('Edytuj szablon'),
+              ),
               // "Set all to Want" button
               if (_isEditing)
-                isMobile
-                    ? Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: _setAllPreferred,
-                          icon: const Icon(Icons.check_circle_outline, size: 18),
-                          label: const Text('Ustaw wszystkie na Chcę'),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: Colors.green.shade700,
-                            side: BorderSide(color: Colors.green.shade400),
-                          ),
-                        ),
-                      )
-                    : SizedBox(
-                        width: 240,
-                        child: OutlinedButton.icon(
-                          onPressed: _setAllPreferred,
-                          icon: const Icon(Icons.check_circle_outline, size: 18),
-                          label: const Text('Ustaw wszystkie na Chcę'),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: Colors.green.shade700,
-                            side: BorderSide(color: Colors.green.shade400),
-                          ),
-                        ),
-                      ),
-              // Edit / Read-only toggle
-              if (_hasExistingData && !_isEditing) ...[
-                if (isMobile)
-                  Expanded(
-                    child: FilledButton.icon(
-                      onPressed: () => setState(() => _isEditing = true),
-                      icon: const Icon(Icons.edit, size: 18),
-                      label: const Text('Edytuj dyspozycyjność'),
-                    ),
-                  )
-                else
-                  SizedBox(
-                    width: 240,
-                    child: FilledButton.icon(
-                      onPressed: () => setState(() => _isEditing = true),
-                      icon: const Icon(Icons.edit, size: 18),
-                      label: const Text('Edytuj dyspozycyjność'),
-                    ),
+                OutlinedButton.icon(
+                  onPressed: _setAllPreferred,
+                  icon: const Icon(Icons.check_circle_outline, size: 18),
+                  label: const Text('Ustaw wszystkie na Chcę'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.green.shade700,
+                    side: BorderSide(color: Colors.green.shade400),
                   ),
-              ],
+                ),
+              // Edit / Read-only toggle
+              if (_hasExistingData && !_isEditing)
+                FilledButton.icon(
+                  onPressed: () => setState(() => _isEditing = true),
+                  icon: const Icon(Icons.edit, size: 18),
+                  label: const Text('Edytuj dyspozycyjność'),
+                ),
             ],
           ),
         ),

@@ -350,3 +350,17 @@ final dailyCloseoutEnabledProvider = FutureProvider.autoDispose<bool>((ref) asyn
     return true;
   }
 });
+
+// Employee personalization & preferences
+final employeePreferencesProvider =
+    FutureProvider.autoDispose<UserPreferencesModel>((ref) async {
+      final api = ref.watch(apiServiceProvider);
+      return api.getEmployeePreferences();
+    });
+
+// Recurring weekly availability template (Mon–Sun)
+final availabilityTemplateProvider =
+    FutureProvider.autoDispose<List<RecurringAvailabilityItemModel>>((ref) async {
+      final api = ref.watch(apiServiceProvider);
+      return api.getAvailabilityTemplate();
+    });

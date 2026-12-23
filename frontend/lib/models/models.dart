@@ -2670,4 +2670,208 @@ class WfmPrediction {
   }
 }
 
+class EmployeeAssignedRoleItem {
+  final int id;
+  final String name;
+  final String colorHex;
+
+  const EmployeeAssignedRoleItem({
+    required this.id,
+    required this.name,
+    required this.colorHex,
+  });
+
+  factory EmployeeAssignedRoleItem.fromJson(Map<String, dynamic> json) {
+    return EmployeeAssignedRoleItem(
+      id: (json['id'] as num).toInt(),
+      name: json['name']?.toString() ?? '',
+      colorHex: json['color_hex']?.toString() ?? '#0F5247',
+    );
+  }
+}
+
+class RecurringAvailabilityItemModel {
+  final int dayOfWeek; // 0=Mon .. 6=Sun
+  final int shiftDefId;
+  final AvailabilityStatus status;
+
+  const RecurringAvailabilityItemModel({
+    required this.dayOfWeek,
+    required this.shiftDefId,
+    required this.status,
+  });
+
+  factory RecurringAvailabilityItemModel.fromJson(Map<String, dynamic> json) {
+    final rawStatus = json['status']?.toString() ?? 'AVAILABLE';
+    return RecurringAvailabilityItemModel(
+      dayOfWeek: (json['day_of_week'] as num).toInt(),
+      shiftDefId: (json['shift_def_id'] as num).toInt(),
+      status: rawStatus == 'UNAVAILABLE'
+          ? AvailabilityStatus.unavailable
+          : AvailabilityStatus.available,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'day_of_week': dayOfWeek,
+        'shift_def_id': shiftDefId,
+        'status': status == AvailabilityStatus.unavailable
+            ? 'UNAVAILABLE'
+            : 'AVAILABLE',
+      };
+}
+
+class UserPreferencesModel {
+  final String gcalTitleTemplate;
+  final bool gcalIncludeRole;
+  final bool gcalIncludeShiftName;
+  final bool gcalIncludeRestaurantName;
+  final bool gcalIncludeHours;
+  final bool gcalIncludeCoworkers;
+  final bool gcalIncludeAddress;
+  final int? gcalReminderMinutes;
+
+  final String defaultScheduleScope; // 'my' | 'team'
+  final String defaultTeamViewMode; // 'grid' | 'list'
+  final int defaultStartTab; // 0..4
+
+  final bool autoFillAvailabilityFromTemplate;
+  final bool useTemplateAsSolverFallback;
+
+  final bool notifySchedulePublished;
+  final bool notifyShiftChanges;
+  final bool notifyGiveaways;
+  final bool notifyLeaves;
+  final bool notifyAvailabilityReminders;
+  final bool notifyAnnouncements;
+  final bool notifyAttendance;
+
+  final bool preferLongerShifts;
+  final bool preferRoleOrder;
+  final List<int> preferredRoleIds;
+
+  final double maxShiftDurationHours;
+  final List<EmployeeAssignedRoleItem> assignedRoles;
+  final List<Map<String, String>> availableGcalPlaceholders;
+  final String gcalPreviewTitle;
+  final String gcalPreviewDescription;
+
+  const UserPreferencesModel({
+    this.gcalTitleTemplate = '{role} — {restaurant}',
+    this.gcalIncludeRole = true,
+    this.gcalIncludeShiftName = true,
+    this.gcalIncludeRestaurantName = true,
+    this.gcalIncludeHours = true,
+    this.gcalIncludeCoworkers = false,
+    this.gcalIncludeAddress = true,
+    this.gcalReminderMinutes,
+    this.defaultScheduleScope = 'my',
+    this.defaultTeamViewMode = 'grid',
+    this.defaultStartTab = 0,
+    this.autoFillAvailabilityFromTemplate = false,
+    this.useTemplateAsSolverFallback = false,
+    this.notifySchedulePublished = true,
+    this.notifyShiftChanges = true,
+    this.notifyGiveaways = true,
+    this.notifyLeaves = true,
+    this.notifyAvailabilityReminders = true,
+    this.notifyAnnouncements = true,
+    this.notifyAttendance = true,
+    this.preferLongerShifts = false,
+    this.preferRoleOrder = false,
+    this.preferredRoleIds = const [],
+    this.maxShiftDurationHours = 8.0,
+    this.assignedRoles = const [],
+    this.availableGcalPlaceholders = const [],
+    this.gcalPreviewTitle = '',
+    this.gcalPreviewDescription = '',
+  });
+
+  factory UserPreferencesModel.fromJson(Map<String, dynamic> json) {
+    final placeholders = (json['available_gcal_placeholders'] as List? ?? [])
+        .map(
+          (e) => {
+            'token': (e as Map)['token']?.toString() ?? '',
+            'label': e['label']?.toString() ?? '',
+          },
+        )
+        .toList();
+
+    return UserPreferencesModel(
+      gcalTitleTemplate:
+          json['gcal_title_template']?.toString() ?? '{role} — {restaurant}',
+      gcalIncludeRole: json['gcal_include_role'] as bool? ?? true,
+      gcalIncludeShiftName: json['gcal_include_shift_name'] as bool? ?? true,
+      gcalIncludeRestaurantName:
+          json['gcal_include_restaurant_name'] as bool? ?? true,
+      gcalIncludeHours: json['gcal_include_hours'] as bool? ?? true,
+      gcalIncludeCoworkers: json['gcal_include_coworkers'] as bool? ?? false,
+      gcalIncludeAddress: json['gcal_include_address'] as bool? ?? true,
+      gcalReminderMinutes: (json['gcal_reminder_minutes'] as num?)?.toInt(),
+      defaultScheduleScope:
+          json['default_schedule_scope']?.toString() ?? 'my',
+      defaultTeamViewMode:
+          json['default_team_view_mode']?.toString() ?? 'grid',
+      defaultStartTab: (json['default_start_tab'] as num?)?.toInt() ?? 0,
+      autoFillAvailabilityFromTemplate:
+          json['auto_fill_availability_from_template'] as bool? ?? false,
+      useTemplateAsSolverFallback:
+          json['use_template_as_solver_fallback'] as bool? ?? false,
+      notifySchedulePublished:
+          json['notify_schedule_published'] as bool? ?? true,
+      notifyShiftChanges: json['notify_shift_changes'] as bool? ?? true,
+      notifyGiveaways: json['notify_giveaways'] as bool? ?? true,
+      notifyLeaves: json['notify_leaves'] as bool? ?? true,
+      notifyAvailabilityReminders:
+          json['notify_availability_reminders'] as bool? ?? true,
+      notifyAnnouncements: json['notify_announcements'] as bool? ?? true,
+      notifyAttendance: json['notify_attendance'] as bool? ?? true,
+      preferLongerShifts: json['prefer_longer_shifts'] as bool? ?? false,
+      preferRoleOrder: json['prefer_role_order'] as bool? ?? false,
+      preferredRoleIds: (json['preferred_role_ids'] as List? ?? [])
+          .map((e) => (e as num).toInt())
+          .toList(),
+      maxShiftDurationHours:
+          (json['max_shift_duration_hours'] as num?)?.toDouble() ?? 8.0,
+      assignedRoles: (json['assigned_roles'] as List? ?? [])
+          .map(
+            (e) => EmployeeAssignedRoleItem.fromJson(
+              Map<String, dynamic>.from(e as Map),
+            ),
+          )
+          .toList(),
+      availableGcalPlaceholders: placeholders,
+      gcalPreviewTitle: json['gcal_preview_title']?.toString() ?? '',
+      gcalPreviewDescription: json['gcal_preview_description']?.toString() ?? '',
+    );
+  }
+
+  Map<String, dynamic> toUpdateJson() => {
+        'gcal_title_template': gcalTitleTemplate,
+        'gcal_include_role': gcalIncludeRole,
+        'gcal_include_shift_name': gcalIncludeShiftName,
+        'gcal_include_restaurant_name': gcalIncludeRestaurantName,
+        'gcal_include_hours': gcalIncludeHours,
+        'gcal_include_coworkers': gcalIncludeCoworkers,
+        'gcal_include_address': gcalIncludeAddress,
+        'gcal_reminder_minutes': gcalReminderMinutes,
+        'default_schedule_scope': defaultScheduleScope,
+        'default_team_view_mode': defaultTeamViewMode,
+        'default_start_tab': defaultStartTab,
+        'auto_fill_availability_from_template':
+            autoFillAvailabilityFromTemplate,
+        'use_template_as_solver_fallback': useTemplateAsSolverFallback,
+        'notify_schedule_published': notifySchedulePublished,
+        'notify_shift_changes': notifyShiftChanges,
+        'notify_giveaways': notifyGiveaways,
+        'notify_leaves': notifyLeaves,
+        'notify_availability_reminders': notifyAvailabilityReminders,
+        'notify_announcements': notifyAnnouncements,
+        'notify_attendance': notifyAttendance,
+        'prefer_longer_shifts': preferLongerShifts,
+        'prefer_role_order': preferRoleOrder,
+        'preferred_role_ids': preferredRoleIds,
+      };
+}
+
 
