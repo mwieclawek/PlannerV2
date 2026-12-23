@@ -26,3 +26,11 @@
 4. **Aktualizacja changeloga przy każdym tagu (release)**
    - Przy tworzeniu taga wydania (np. `vX.Y.Z`) najpierw zaktualizuj `CHANGELOG.md` (release notes dla nowej wersji), zacommituj zmianę, utwórz tag i wypchnij gałąź wraz z tagiem.
    - Nie modyfikuj `CHANGELOG.md` przy zwykłym `push` bez tworzenia taga, chyba że użytkownik wyraźnie o to poprosi.
+
+## Lokalne środowisko uruchomieniowe
+
+5. **Zawsze działający lokalny serwer po każdej zmianie**
+   - Po każdej zmianie w kodzie (i przed zakończeniem zadania) upewnij się, że oba lokalne serwery deweloperskie działają i odpowiadają:
+     - **Backend (`http://127.0.0.1:8000`)**: FastAPI/Uvicorn z katalogu `backend/` (`DATABASE_URL="sqlite:///C:/Users/matte/Desktop/PlannerV2/backend/planner.db"`, `USE_ASYNC_WORKER="false"`, `APP_ENV="development"`, `--host 127.0.0.1 --port 8000 --reload`).
+     - **Frontend (`http://127.0.0.1:5000`)**: `flutter run -d web-server --web-hostname=127.0.0.1 --web-port=5000` z katalogu `frontend/`.
+   - Jeśli którykolwiek serwer nie działa lub wymaga przeładowania po zmianach (np. migracje, konfiguracja, przebudowa web), uruchom go lub zrestartuj przed udzieleniem odpowiedzi końcowej.
