@@ -171,12 +171,12 @@ class _ScheduleViewerState extends State<ScheduleViewer> {
                     ButtonSegment<bool>(
                       value: false,
                       icon: Icon(Icons.access_time, size: 16),
-                      label: Text('Wg zmian'),
+                      label: Text('Wg zmian', maxLines: 1, softWrap: false),
                     ),
                     ButtonSegment<bool>(
                       value: true,
                       icon: Icon(Icons.people_alt_outlined, size: 16),
-                      label: Text('Wg pracowników'),
+                      label: Text('Wg pracowników', maxLines: 1, softWrap: false),
                     ),
                   ],
                   selected: {_byEmployeeView},

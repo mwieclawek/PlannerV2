@@ -1284,12 +1284,12 @@ class _MyScheduleScreenState extends ConsumerState<MyScheduleScreen> {
             segments: const [
               ButtonSegment(
                 value: false,
-                label: Text('Moje zmiany'),
+                label: Text('Moje zmiany', maxLines: 1, softWrap: false),
                 icon: Icon(Icons.person),
               ),
               ButtonSegment(
                 value: true,
-                label: Text('Cała załoga'),
+                label: Text('Cała załoga', maxLines: 1, softWrap: false),
                 icon: Icon(Icons.people),
               ),
             ],

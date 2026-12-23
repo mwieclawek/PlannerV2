@@ -1540,12 +1540,12 @@ class _RequirementsTabState extends ConsumerState<_RequirementsTab> {
                         segments: const [
                           ButtonSegment(
                             value: false,
-                            label: Text('Daty'),
+                            label: Text('Daty', maxLines: 1, softWrap: false),
                             icon: Icon(Icons.calendar_month),
                           ),
                           ButtonSegment(
                             value: true,
-                            label: Text('Tygodniowe'),
+                            label: Text('Tygodniowe', maxLines: 1, softWrap: false),
                             icon: Icon(Icons.repeat),
                           ),
                         ],

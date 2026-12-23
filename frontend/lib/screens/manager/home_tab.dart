@@ -109,12 +109,12 @@ class _HomeTabState extends ConsumerState<HomeTab> {
                 segments: const [
                   ButtonSegment(
                     value: CalendarViewMode.day,
-                    label: Text('Dziś'),
+                    label: Text('Dziś', maxLines: 1, softWrap: false),
                     icon: Icon(Icons.today),
                   ),
                   ButtonSegment(
                     value: CalendarViewMode.week,
-                    label: Text('Tydzień'),
+                    label: Text('Tydzień', maxLines: 1, softWrap: false),
                     icon: Icon(Icons.view_week),
                   ),
                 ],
@@ -126,11 +126,10 @@ class _HomeTabState extends ConsumerState<HomeTab> {
                     _loadWeekSchedule();
                   }
                 },
-                style: ButtonStyle(
-                  shape: WidgetStatePropertyAll(
-                    RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
+                style: SegmentedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
                   ),
                 ),
               ),
