@@ -28,6 +28,8 @@ class AvailabilityGridState extends ConsumerState<AvailabilityGrid> {
   // Multi-week draft buffer keyed by Monday ISO date (YYYY-MM-DD)
   final Map<String, Map<String, AvailabilityStatus>> _draftByWeek = {};
   final Set<String> _dirtyWeeks = {};
+  final Set<String> _manualDirtyWeeks = {};
+  final Set<String> _templateOnlyWeeks = {};
   final Map<String, DateTime> _dirtyWeekStarts = {};
   final Map<String, Set<String>> _leaveBlockedByWeek = {};
   final Map<String, Map<String, AvailabilityStatus>> _savedByWeek = {};
@@ -177,12 +179,18 @@ class AvailabilityGridState extends ConsumerState<AvailabilityGrid> {
         AvailabilityStatus.unavailable;
   }
 
-  void _markCurrentWeekDirty() {
+  void _markCurrentWeekDirty({bool isManual = true}) {
     final weekKey = _currentWeekKey;
     _draftByWeek[weekKey] = Map<String, AvailabilityStatus>.from(
       _localAvailability,
     );
     _dirtyWeeks.add(weekKey);
+    if (isManual) {
+      _manualDirtyWeeks.add(weekKey);
+      _templateOnlyWeeks.remove(weekKey);
+    } else if (!_manualDirtyWeeks.contains(weekKey)) {
+      _templateOnlyWeeks.add(weekKey);
+    }
     _dirtyWeekStarts[weekKey] = DateTime(
       widget.weekStart.year,
       widget.weekStart.month,
@@ -238,6 +246,8 @@ class AvailabilityGridState extends ConsumerState<AvailabilityGrid> {
     setState(() {
       _draftByWeek.clear();
       _dirtyWeeks.clear();
+      _manualDirtyWeeks.clear();
+      _templateOnlyWeeks.clear();
       _dirtyWeekStarts.clear();
       _localAvailability
         ..clear()
@@ -248,13 +258,53 @@ class AvailabilityGridState extends ConsumerState<AvailabilityGrid> {
     _syncUnsavedProvider();
   }
 
+  List<String> _computePrimarySaveWeeks() {
+    final sorted = _dirtyWeeks.toList()..sort();
+    if (_manualDirtyWeeks.isNotEmpty) {
+      final sortedManual = _manualDirtyWeeks.toList()..sort();
+      final lastManual = sortedManual.last;
+      final selected = sorted
+          .where(
+            (w) =>
+                w.compareTo(lastManual) <= 0 && !_templateOnlyWeeks.contains(w),
+          )
+          .toList();
+      if (selected.isNotEmpty) return selected;
+    }
+    final upToCurrent =
+        sorted.where((w) => w.compareTo(_currentWeekKey) <= 0).toList();
+    if (upToCurrent.isNotEmpty) return upToCurrent;
+    return sorted;
+  }
+
+  String _formatLastDirtyWeekLabel() {
+    final sorted = _dirtyWeeks.toList()..sort();
+    if (sorted.isEmpty) return '';
+    final lastKey = sorted.last;
+    final dt = _dirtyWeekStarts[lastKey];
+    if (dt == null) return lastKey;
+    final endDt = dt.add(const Duration(days: 6));
+    return DateFormat('d MMM', 'pl_PL').format(endDt);
+  }
+
   /// Save all dirty weeks in a single batched API call and invalidate cached providers.
-  Future<bool> saveAllDrafts() async {
+  Future<bool> saveAllDrafts() => _saveChanges();
+
+  Future<bool> _saveChanges({
+    List<String>? onlyWeeks,
+    bool dropRemainingTemplateOnly = false,
+  }) async {
     if (_dirtyWeeks.isEmpty || _isSaving) return false;
+
+    final weeksToSave =
+        (onlyWeeks != null && onlyWeeks.isNotEmpty
+                ? onlyWeeks.where(_dirtyWeeks.contains).toList()
+                : _dirtyWeeks.toList())
+            ..sort();
+    if (weeksToSave.isEmpty) return false;
 
     setState(() => _isSaving = true);
     final updates = <AvailabilityUpdate>[];
-    final weeksToSave = _dirtyWeeks.toList()..sort();
 
     for (final weekKey in weeksToSave) {
       final weekStart = _dirtyWeekStarts[weekKey];
@@ -297,11 +347,34 @@ class AvailabilityGridState extends ConsumerState<AvailabilityGrid> {
       if (mounted) {
         final savedCount = weeksToSave.length;
         setState(() {
-          _draftByWeek.clear();
-          _dirtyWeeks.clear();
-          _dirtyWeekStarts.clear();
-          _hasExistingData = true;
-          _isEditing = false;
+          for (final wk in weeksToSave) {
+            _draftByWeek.remove(wk);
+            _dirtyWeeks.remove(wk);
+            _manualDirtyWeeks.remove(wk);
+            _templateOnlyWeeks.remove(wk);
+            _dirtyWeekStarts.remove(wk);
+          }
+          if (dropRemainingTemplateOnly) {
+            final toDrop = _templateOnlyWeeks.toList();
+            for (final wk in toDrop) {
+              _draftByWeek.remove(wk);
+              _dirtyWeeks.remove(wk);
+              _templateOnlyWeeks.remove(wk);
+              _dirtyWeekStarts.remove(wk);
+            }
+          }
+          if (weeksToSave.contains(_currentWeekKey)) {
+            _hasExistingData = true;
+            _isEditing = false;
+          } else if (!_dirtyWeeks.contains(_currentWeekKey)) {
+            final saved = _savedByWeek[_currentWeekKey] ?? const {};
+            final hasExisting = _hasExistingByWeek[_currentWeekKey] ?? false;
+            _localAvailability
+              ..clear()
+              ..addAll(saved);
+            _hasExistingData = hasExisting;
+            _isEditing = !hasExisting;
+          }
           _isSaving = false;
         });
         _syncUnsavedProvider();
@@ -379,6 +452,9 @@ class AvailabilityGridState extends ConsumerState<AvailabilityGrid> {
           ..addAll(newDraft);
         _draftByWeek[weekKey] = Map<String, AvailabilityStatus>.from(newDraft);
         _dirtyWeeks.add(weekKey);
+        if (!_manualDirtyWeeks.contains(weekKey)) {
+          _templateOnlyWeeks.add(weekKey);
+        }
         _dirtyWeekStarts[weekKey] = weekStart;
         _isEditing = true;
       });
@@ -611,15 +687,40 @@ class AvailabilityGridState extends ConsumerState<AvailabilityGrid> {
                       ),
                       child: const Text('Odrzuć'),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: SizedBox(
-                        height: 46,
-                        child: ElevatedButton.icon(
-                          onPressed: _isSaving ? null : saveAllDrafts,
-                          icon:
-                              _isSaving
-                                  ? const SizedBox(
+                    const SizedBox(width: 8),
+                    if (_dirtyWeeks.length > 1) ...[
+                      Expanded(
+                        child: SizedBox(
+                          height: 46,
+                          child: OutlinedButton.icon(
+                            onPressed: _isSaving
+                                ? null
+                                : () => _saveChanges(
+                                      onlyWeeks: _computePrimarySaveWeeks(),
+                                      dropRemainingTemplateOnly: true,
+                                    ),
+                            icon: const Icon(Icons.save_outlined, size: 18),
+                            label: Text(
+                              'Zapisz zmiany',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: SizedBox(
+                          height: 46,
+                          child: ElevatedButton.icon(
+                            onPressed: _isSaving ? null : saveAllDrafts,
+                            icon: _isSaving
+                                ? const SizedBox(
                                     width: 18,
                                     height: 18,
                                     child: CircularProgressIndicator(
@@ -627,23 +728,51 @@ class AvailabilityGridState extends ConsumerState<AvailabilityGrid> {
                                       color: Colors.white,
                                     ),
                                   )
-                                  : const Icon(Icons.save),
-                          label: Text(
-                            _dirtyWeeks.length > 1
-                                ? 'Zapisz wszystkie (${_dirtyWeeks.length} tyg.)'
-                                : 'Zapisz zmiany',
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor:
-                                Theme.of(context).colorScheme.primary,
-                            foregroundColor: Colors.white,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
+                                : const Icon(Icons.save, size: 18),
+                            label: Text(
+                              'Zapisz wszystkie zmiany (do ${_formatLastDirtyWeekLabel()})',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor:
+                                  Theme.of(context).colorScheme.primary,
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
+                    ] else
+                      Expanded(
+                        child: SizedBox(
+                          height: 46,
+                          child: ElevatedButton.icon(
+                            onPressed: _isSaving ? null : saveAllDrafts,
+                            icon: _isSaving
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Icon(Icons.save),
+                            label: const Text('Zapisz zmiany'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor:
+                                  Theme.of(context).colorScheme.primary,
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ],

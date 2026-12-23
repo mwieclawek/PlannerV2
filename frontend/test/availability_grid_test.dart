@@ -89,16 +89,17 @@ void main() {
       await tester.tap(find.text('Ustaw wszystkie na Chcę'));
       await tester.pumpAndSettle();
       expect(gridKey.currentState!.dirtyWeeksCount, equals(2));
-      expect(find.text('Zapisz wszystkie (2 tyg.)'), findsOneWidget);
+      expect(find.text('Zapisz zmiany'), findsOneWidget);
+      expect(find.textContaining('Zapisz wszystkie zmiany'), findsOneWidget);
 
       // Navigate back to Week 1 — unsaved drafts still present
       weekNotifier.value = week1;
       await tester.pumpAndSettle();
       expect(gridKey.currentState!.dirtyWeeksCount, equals(2));
-      expect(find.text('Zapisz wszystkie (2 tyg.)'), findsOneWidget);
+      expect(find.textContaining('Zapisz wszystkie zmiany'), findsOneWidget);
 
       // Save all drafts in a single call
-      await tester.tap(find.text('Zapisz wszystkie (2 tyg.)'));
+      await tester.tap(find.textContaining('Zapisz wszystkie zmiany'));
       await tester.pumpAndSettle();
 
       expect(fakeApi.updateCalls, equals(1));
@@ -106,7 +107,7 @@ void main() {
       expect(fakeApi.lastSavedUpdates.length, equals(14));
       expect(gridKey.currentState!.hasUnsavedChanges, isFalse);
       expect(gridKey.currentState!.dirtyWeeksCount, equals(0));
-      expect(find.text('Zapisz wszystkie (2 tyg.)'), findsNothing);
+      expect(find.textContaining('Zapisz wszystkie zmiany'), findsNothing);
 
       // Flush toast timer cleanly
       await tester.pump(const Duration(seconds: 3));

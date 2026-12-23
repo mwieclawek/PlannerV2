@@ -11,13 +11,19 @@ import 'package:intl/date_symbol_data_local.dart';
 class _FakePreferencesApi extends ApiService {
   Map<String, dynamic>? lastSavedPrefs;
   List<RecurringAvailabilityItemModel>? lastSavedTemplate;
+  List<AvailabilityUpdate>? lastSavedAvailability;
 
   _FakePreferencesApi() : super('http://test.local');
 
   @override
+  Future<void> updateAvailability(List<AvailabilityUpdate> updates) async {
+    lastSavedAvailability = List<AvailabilityUpdate>.from(updates);
+  }
+
+  @override
   Future<UserPreferencesModel> getEmployeePreferences() async {
     return const UserPreferencesModel(
-      gcalTitleTemplate: '{role} — {restaurant}',
+      gcalTitleTemplate: '{rola} — {restauracja}',
       maxShiftDurationHours: 8.5,
       assignedRoles: [
         EmployeeAssignedRoleItem(id: 1, name: 'Kelner', colorHex: '#2196F3'),
@@ -25,8 +31,10 @@ class _FakePreferencesApi extends ApiService {
       ],
       preferredRoleIds: [1, 2],
       availableGcalPlaceholders: [
-        {'token': '{role}', 'label': 'Stanowisko'},
-        {'token': '{restaurant}', 'label': 'Nazwa lokalu'},
+        {'token': '{rola}', 'label': 'Rola'},
+        {'token': '{zmiana}', 'label': 'Zmiana'},
+        {'token': '{restauracja}', 'label': 'Restauracja'},
+        {'token': '{godziny}', 'label': 'Godziny'},
       ],
     );
   }
@@ -110,11 +118,22 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Google Calendar live preview contains role
+      // Google Calendar live preview contains role and Polish placeholders (no {coworkers})
       expect(find.text('Kelner — Restauracja'), findsOneWidget);
+      expect(find.text('Rola ({rola})'), findsOneWidget);
+      expect(find.text('Restauracja ({restauracja})'), findsOneWidget);
+      expect(find.textContaining('{coworkers}'), findsNothing);
 
-      // Dynamic max shift threshold
-      expect(find.text('Preferuj zmiany dłuższe niż 8.5 h'), findsOneWidget);
+      // Coworkers label says "Na zmianie:" when enabled
+      await tester.tap(find.text('Pokaż kto jest na zmianie (w opisie)'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Na zmianie:'), findsOneWidget);
+      expect(find.textContaining('Współpracownicy:'), findsNothing);
+
+      // Section 2 has no "(AI)" and uses permission wording
+      expect(find.text('Preferencje grafiku i ról'), findsOneWidget);
+      expect(find.textContaining('(AI)'), findsNothing);
+      expect(find.text('Zezwalaj na zmiany dłuższe niż 8.5 h'), findsOneWidget);
 
       // Multi-role checkbox toggles role ordering UI
       final roleOrderCheckbox = find.text('Preferuj role w kolejności');
@@ -185,6 +204,87 @@ void main() {
 
       expect(container.read(hasUnsavedAvailabilityChangesProvider), isTrue);
       // Wait out AppToast auto-dismiss timer cleanly
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'AvailabilityGrid shows dual save buttons and Zapisz zmiany skips untouched template week',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final fakeApi = _FakePreferencesApi();
+      final container = ProviderContainer(
+        overrides: [apiServiceProvider.overrideWithValue(fakeApi)],
+      );
+      addTearDown(container.dispose);
+
+      final shifts = [
+        ShiftDefinition(
+          id: 10,
+          name: 'Poranna',
+          startTime: '08:00:00',
+          endTime: '16:30:00',
+          applicableDays: const [0, 1, 2, 3, 4, 5, 6],
+        ),
+      ];
+
+      Future<void> pumpWeek(DateTime ws) async {
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              home: Scaffold(
+                body: AvailabilityGrid(weekStart: ws, shifts: shifts),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      // Week 1: manual edit
+      final w1 = DateTime(2027, 1, 4);
+      await pumpWeek(w1);
+      await tester.tap(find.text('Ustaw wszystkie na Chcę'));
+      await tester.pumpAndSettle();
+
+      // Week 2: manual edit
+      final w2 = DateTime(2027, 1, 11);
+      await pumpWeek(w2);
+      await tester.tap(find.text('Ustaw wszystkie na Chcę'));
+      await tester.pumpAndSettle();
+
+      // Week 3: loaded from template ONLY (not manually edited)
+      final w3 = DateTime(2027, 1, 18);
+      await pumpWeek(w3);
+      await tester.tap(find.text('Wczytaj stały szablon'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+
+      // Move 1 week back to Week 2
+      await pumpWeek(w2);
+
+      // Both buttons are shown
+      expect(find.text('Zapisz zmiany'), findsOneWidget);
+      expect(find.textContaining('Zapisz wszystkie zmiany'), findsOneWidget);
+
+      // Tap "Zapisz zmiany" -> should save ONLY Week 1 + Week 2 (14 entries), skipping Week 3 template
+      await tester.tap(find.text('Zapisz zmiany'));
+      await tester.pumpAndSettle();
+      expect(fakeApi.lastSavedAvailability, isNotNull);
+      expect(fakeApi.lastSavedAvailability!.length, equals(14));
+      expect(
+        fakeApi.lastSavedAvailability!.any((u) => !u.date.isBefore(w3)),
+        isFalse,
+      );
+      expect(container.read(hasUnsavedAvailabilityChangesProvider), isFalse);
+
       await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
     },

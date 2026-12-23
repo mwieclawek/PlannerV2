@@ -27,14 +27,13 @@ from ..schemas.preferences import (
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_GCAL_TITLE_TEMPLATE = "{role} — {restaurant}"
+DEFAULT_GCAL_TITLE_TEMPLATE = "{rola} — {restauracja}"
 
 GCAL_PLACEHOLDERS: List[Dict[str, str]] = [
-    {"token": "{role}", "label": "Stanowisko"},
-    {"token": "{shift}", "label": "Nazwa zmiany"},
-    {"token": "{restaurant}", "label": "Nazwa lokalu"},
-    {"token": "{hours}", "label": "Godziny"},
-    {"token": "{coworkers}", "label": "Współpracownicy"},
+    {"token": "{rola}", "label": "Rola"},
+    {"token": "{zmiana}", "label": "Zmiana"},
+    {"token": "{restauracja}", "label": "Restauracja"},
+    {"token": "{godziny}", "label": "Godziny"},
 ]
 
 NOTIFICATION_CATEGORY_FIELD_MAP: Dict[str, str] = {
@@ -119,11 +118,15 @@ def render_gcal_event(
     """Renders Google Calendar event summary, description, location, and reminders."""
     cw_text = ", ".join(coworkers) if coworkers else ""
     mapping = {
+        "{rola}": role_name,
+        "{zmiana}": shift_name,
+        "{restauracja}": restaurant_name,
+        "{godziny}": hours_str,
+        # Backward compatibility for previously saved English placeholders
         "{role}": role_name,
         "{shift}": shift_name,
         "{restaurant}": restaurant_name,
         "{hours}": hours_str,
-        "{coworkers}": cw_text,
     }
 
     raw_template = (prefs.gcal_title_template or "").strip() or DEFAULT_GCAL_TITLE_TEMPLATE
@@ -141,7 +144,7 @@ def render_gcal_event(
     if prefs.gcal_include_hours:
         desc_lines.append(f"Godziny: {hours_str}")
     if prefs.gcal_include_coworkers and cw_text:
-        desc_lines.append(f"Współpracownicy: {cw_text}")
+        desc_lines.append(f"Na zmianie: {cw_text}")
 
     event_payload: Dict[str, Any] = {
         "summary": summary,

@@ -795,6 +795,7 @@ def test_role_rotation_cross_shift_separate_roles():
                 target_hours_per_month=160.0,
                 effective_weekly_target_hours=42.0,
                 effective_weekly_target_minutes=2520,
+                prefer_longer_shifts=True,
             ),
             SolverEmployeeItem(
                 id="emp-b",
@@ -803,6 +804,7 @@ def test_role_rotation_cross_shift_separate_roles():
                 target_hours_per_month=160.0,
                 effective_weekly_target_hours=42.0,
                 effective_weekly_target_minutes=2520,
+                prefer_longer_shifts=True,
             ),
         ],
         requirements=reqs,
@@ -1001,7 +1003,7 @@ def test_role_rotation_db_payload_json_roundtrip_and_idempotency(session: Sessio
     assert emp_dto_after.monthly_role_counts_by_month["2026-11"] == {r_kasjer.id: 3, r_barista.id: 1}
 
 
-def test_prefer_longer_shifts_rewards_double_shift():
+def test_allow_longer_shifts_is_permission_not_preference():
     from app.contracts.wfm import (
         SolverAvailabilityItem,
         SolverEmployeeItem,
@@ -1018,45 +1020,74 @@ def test_prefer_longer_shifts_rewards_double_shift():
         SolverShiftItem(id=2, name="Wieczor", start_time="14:00", end_time="20:00"),
     ]
     roles = [SolverRoleItem(id=1, name="Kelner")]
-    employees = [
-        SolverEmployeeItem(
-            id="emp_double",
-            full_name="Double Pref",
-            role_ids=[1],
-            prefer_longer_shifts=True,
-        ),
-        SolverEmployeeItem(
-            id="emp_single",
-            full_name="Normal Pref",
-            role_ids=[1],
-            prefer_longer_shifts=False,
-        ),
-    ]
     requirements = [
         SolverRequirementItem(date=day_iso, shift_def_id=1, role_id=1, min_count=1),
         SolverRequirementItem(date=day_iso, shift_def_id=2, role_id=1, min_count=1),
     ]
-    avails = [
-        SolverAvailabilityItem(user_id=e.id, date=day_iso, shift_def_id=s.id, status="AVAILABLE")
-        for e in employees
+
+    # Case 1a: 1 employee WITHOUT permission -> capped at longest single shift (6h -> 1 shift)
+    emp_no_perm = SolverEmployeeItem(id="emp_1", full_name="No Perm", role_ids=[1], prefer_longer_shifts=False)
+    avails_1 = [
+        SolverAvailabilityItem(user_id="emp_1", date=day_iso, shift_def_id=s.id, status="AVAILABLE")
         for s in shifts
     ]
-    res = solve_to_dto(
+    res_capped = solve_to_dto(
         SolverInputDTO(
             start_date=day_iso,
             end_date=day_iso,
             shifts=shifts,
             roles=roles,
-            employees=employees,
+            employees=[emp_no_perm],
             requirements=requirements,
-            availabilities=avails,
+            availabilities=avails_1,
         )
     )
-    assert res.status == "success"
-    assigned_by_user = {}
-    for a in res.schedules:
-        assigned_by_user[a.user_id] = assigned_by_user.get(a.user_id, 0) + 1
-    assert assigned_by_user.get("emp_double") == 2
+    assert res_capped.status == "success"
+    assert len([a for a in res_capped.schedules if a.user_id == "emp_1"]) == 1
+
+    # Case 1b: 1 employee WITH permission -> allowed to work 2 shifts (12h > 6h)
+    emp_with_perm = SolverEmployeeItem(id="emp_1", full_name="With Perm", role_ids=[1], prefer_longer_shifts=True)
+    res_allowed = solve_to_dto(
+        SolverInputDTO(
+            start_date=day_iso,
+            end_date=day_iso,
+            shifts=shifts,
+            roles=roles,
+            employees=[emp_with_perm],
+            requirements=requirements,
+            availabilities=avails_1,
+        )
+    )
+    assert res_allowed.status == "success"
+    assert len([a for a in res_allowed.schedules if a.user_id == "emp_1"]) == 2
+
+    # Case 2: 2 identical employees BOTH with permission -> solver splits 1+1 (permission, NOT preference)
+    employees_2 = [
+        SolverEmployeeItem(id="emp_a", full_name="Emp A", role_ids=[1], prefer_longer_shifts=True),
+        SolverEmployeeItem(id="emp_b", full_name="Emp B", role_ids=[1], prefer_longer_shifts=True),
+    ]
+    avails_2 = [
+        SolverAvailabilityItem(user_id=e.id, date=day_iso, shift_def_id=s.id, status="AVAILABLE")
+        for e in employees_2
+        for s in shifts
+    ]
+    res_split = solve_to_dto(
+        SolverInputDTO(
+            start_date=day_iso,
+            end_date=day_iso,
+            shifts=shifts,
+            roles=roles,
+            employees=employees_2,
+            requirements=requirements,
+            availabilities=avails_2,
+        )
+    )
+    assert res_split.status == "success"
+    counts = {}
+    for a in res_split.schedules:
+        counts[a.user_id] = counts.get(a.user_id, 0) + 1
+    assert counts.get("emp_a") == 1
+    assert counts.get("emp_b") == 1
 
 
 def test_prefer_role_order_overrides_50_50_when_enabled():

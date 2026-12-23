@@ -47,19 +47,21 @@ async def test_preferences_defaults_and_update(
     res = await client.get("/employee/preferences", headers=employee_headers)
     assert res.status_code == 200
     data = res.json()
-    assert data["gcal_title_template"] == "{role} — {restaurant}"
-    assert "{role}" in [p["token"] for p in data["available_gcal_placeholders"]]
+    assert data["gcal_title_template"] == "{rola} — {restauracja}"
+    tokens = [p["token"] for p in data["available_gcal_placeholders"]]
+    assert tokens == ["{rola}", "{zmiana}", "{restauracja}", "{godziny}"]
+    assert "{coworkers}" not in tokens
     assert data["max_shift_duration_hours"] == 9.5
     assert "Barista" in data["gcal_preview_title"]
     assert data["notify_schedule_published"] is True
     assert data["default_schedule_scope"] == "my"
 
-    # PUT custom preferences
+    # PUT custom preferences (Polish placeholders)
     upd = await client.put(
         "/employee/preferences",
         headers=employee_headers,
         json={
-            "gcal_title_template": "{shift}: {role} ({hours})",
+            "gcal_title_template": "{zmiana}: {rola} ({godziny})",
             "gcal_include_coworkers": True,
             "gcal_include_address": True,
             "gcal_reminder_minutes": 60,
@@ -74,9 +76,10 @@ async def test_preferences_defaults_and_update(
     )
     assert upd.status_code == 200
     u_data = upd.json()
-    assert u_data["gcal_title_template"] == "{shift}: {role} ({hours})"
+    assert u_data["gcal_title_template"] == "{zmiana}: {rola} ({godziny})"
     assert u_data["gcal_preview_title"] == "Poranna: Kucharz (08:00 - 16:00)"
-    assert "Współpracownicy:" in u_data["gcal_preview_description"]
+    assert "Na zmianie:" in u_data["gcal_preview_description"]
+    assert "Współpracownicy:" not in u_data["gcal_preview_description"]
     assert u_data["gcal_reminder_minutes"] == 60
     assert u_data["default_schedule_scope"] == "team"
     assert u_data["default_team_view_mode"] == "list"
@@ -179,7 +182,8 @@ def test_gcal_build_event_respects_user_preferences(session: Session):
     assert "Grafik pracy:" not in ev_custom["description"]
     assert "Zmiana:" not in ev_custom["description"]
     assert "Stanowisko: Barista" in ev_custom["description"]
-    assert "Współpracownicy: Zofia Nowak" in ev_custom["description"]
+    assert "Na zmianie: Zofia Nowak" in ev_custom["description"]
+    assert "Współpracownicy:" not in ev_custom["description"]
 
 
 @pytest.mark.asyncio

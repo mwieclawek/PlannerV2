@@ -27,10 +27,10 @@ class _EmployeeSettingsScreenState
   ];
 
   static const List<String> _gcalPresets = [
-    '{role} — {restaurant}',
-    '{role} ({shift})',
-    '{restaurant}: {role}',
-    '{shift} • {role} ({hours})',
+    '{rola} — {restauracja}',
+    '{rola} ({zmiana})',
+    '{restauracja}: {rola}',
+    '{zmiana} • {rola} ({godziny})',
   ];
 
   bool _initialized = false;
@@ -130,14 +130,18 @@ class _EmployeeSettingsScreenState
     final sampleRole =
         _orderedRoles.isNotEmpty ? _orderedRoles.first.name : 'Barista';
     final raw = _gcalTitleCtrl.text.trim().isEmpty
-        ? '{role} — {restaurant}'
+        ? '{rola} — {restauracja}'
         : _gcalTitleCtrl.text.trim();
     return raw
+        .replaceAll('{rola}', sampleRole)
+        .replaceAll('{zmiana}', 'Poranna')
+        .replaceAll('{restauracja}', 'Restauracja')
+        .replaceAll('{godziny}', '08:00 - 16:00')
+        // Backward compatibility for previously saved English placeholders
         .replaceAll('{role}', sampleRole)
         .replaceAll('{shift}', 'Poranna')
         .replaceAll('{restaurant}', 'Restauracja')
         .replaceAll('{hours}', '08:00 - 16:00')
-        .replaceAll('{coworkers}', 'Anna Kowalska, Jan Nowak')
         .trim();
   }
 
@@ -150,7 +154,7 @@ class _EmployeeSettingsScreenState
     if (_gcalIncludeShiftName) lines.add('Zmiana: Poranna');
     if (_gcalIncludeHours) lines.add('Godziny: 08:00 - 16:00');
     if (_gcalIncludeCoworkers) {
-      lines.add('Współpracownicy: Anna Kowalska, Jan Nowak');
+      lines.add('Na zmianie: Anna Kowalska, Jan Nowak');
     }
     return lines.join('\n');
   }
@@ -161,7 +165,7 @@ class _EmployeeSettingsScreenState
       final api = ref.read(apiServiceProvider);
       final payload = {
         'gcal_title_template': _gcalTitleCtrl.text.trim().isEmpty
-            ? '{role} — {restaurant}'
+            ? '{rola} — {restauracja}'
             : _gcalTitleCtrl.text.trim(),
         'gcal_include_role': _gcalIncludeRole,
         'gcal_include_shift_name': _gcalIncludeShiftName,
@@ -456,7 +460,7 @@ class _EmployeeSettingsScreenState
                         controller: _gcalTitleCtrl,
                         decoration: const InputDecoration(
                           labelText: 'Szablon tytułu wydarzenia',
-                          hintText: '{role} — {restaurant}',
+                          hintText: '{rola} — {restauracja}',
                         ),
                       ),
                       const SizedBox(height: 8),
@@ -466,17 +470,13 @@ class _EmployeeSettingsScreenState
                         children: (prefs.availableGcalPlaceholders.isNotEmpty
                                 ? prefs.availableGcalPlaceholders
                                 : const [
-                                    {'token': '{role}', 'label': 'Stanowisko'},
-                                    {'token': '{shift}', 'label': 'Zmiana'},
+                                    {'token': '{rola}', 'label': 'Rola'},
+                                    {'token': '{zmiana}', 'label': 'Zmiana'},
                                     {
-                                      'token': '{restaurant}',
-                                      'label': 'Lokal',
+                                      'token': '{restauracja}',
+                                      'label': 'Restauracja',
                                     },
-                                    {'token': '{hours}', 'label': 'Godziny'},
-                                    {
-                                      'token': '{coworkers}',
-                                      'label': 'Współpracownicy',
-                                    },
+                                    {'token': '{godziny}', 'label': 'Godziny'},
                                   ])
                             .map(
                               (p) => ActionChip(
@@ -536,7 +536,7 @@ class _EmployeeSettingsScreenState
                       ),
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('Współpracownicy na zmianie w opisie'),
+                        title: const Text('Pokaż kto jest na zmianie (w opisie)'),
                         value: _gcalIncludeCoworkers,
                         onChanged:
                             (v) => setState(() => _gcalIncludeCoworkers = v),
@@ -605,18 +605,18 @@ class _EmployeeSettingsScreenState
 
                   // 2. Solver personal preferences
                   _sectionCard(
-                    icon: Icons.auto_awesome_outlined,
-                    title: 'Preferencje grafiku i ról (AI)',
+                    icon: Icons.tune_outlined,
+                    title: 'Preferencje grafiku i ról',
                     subtitle:
-                        'Miękkie preferencje brane pod uwagę podczas automatycznego układania grafiku.',
+                        'Ustawienia brane pod uwagę podczas automatycznego układania grafiku.',
                     children: [
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: Text(
-                          'Preferuj zmiany dłuższe niż $maxHLabel h',
+                          'Zezwalaj na zmiany dłuższe niż $maxHLabel h',
                         ),
-                        subtitle: const Text(
-                          'Gdy to możliwe, generator połączy dwie zmiany w jeden dłuższy dzień pracy zamiast dzielić je między inne dni.',
+                        subtitle: Text(
+                          'Domyślnie grafik przydziela maksymalnie tyle godzin dziennie, ile trwa najdłuższa zmiana ($maxHLabel h). Zaznaczenie daje zgodę na przydzielenie dwóch zmian jednego dnia, gdy wymaga tego obsada.',
                         ),
                         value: _preferLongerShifts,
                         onChanged:

@@ -589,7 +589,11 @@ def solve_to_dto(payload_input: Union[SolverInputDTO, Dict[str, Any], str]) -> S
         if urgency_bonus > 0:
             objective_terms.append(w_var * urgency_bonus)
 
-    # 2. Split shifts: penalize by default, OR reward when employee prefers longer/double shifts
+    # 2. Split shifts & daily duration cap:
+    #    - Default (prefer_longer_shifts=False): hard cap <= longest single shift defined for the restaurant.
+    #    - Permitted (prefer_longer_shifts=True): allows > longest single shift when needed by staffing,
+    #      while STILL keeping the standard split-shift penalty (permission, NOT a preference bonus).
+    max_single_shift_minutes = max(shift_minutes.values(), default=480)
     for e in employees:
         for d in days:
             d_iso = d.isoformat()
@@ -600,19 +604,23 @@ def solve_to_dto(payload_input: Union[SolverInputDTO, Dict[str, Any], str]) -> S
                 if (e.id, d_iso, s.id, r.id) in work
             ]
             if daily_vars:
+                if not e.prefer_longer_shifts:
+                    daily_minutes_expr = sum(
+                        work[(e.id, d_iso, s.id, r.id)] * shift_minutes[s.id]
+                        for s in shifts
+                        for r in roles
+                        if (e.id, d_iso, s.id, r.id) in work
+                    )
+                    model.Add(daily_minutes_expr <= max_single_shift_minutes)
+
                 shifts_worked = sum(daily_vars)
                 is_working = model.NewBoolVar(f"working_{e.id}_{d_iso}")
                 model.Add(shifts_worked >= 1).OnlyEnforceIf(is_working)
                 model.Add(shifts_worked == 0).OnlyEnforceIf(is_working.Not())
 
-                if e.prefer_longer_shifts:
-                    bonus_weight = weights.prefer_longer_shifts_bonus
-                    objective_terms.append(shifts_worked * bonus_weight)
-                    objective_terms.append(is_working * (-bonus_weight))
-                else:
-                    penalty_weight = weights.split_shift_penalty
-                    objective_terms.append(shifts_worked * (-penalty_weight))
-                    objective_terms.append(is_working * penalty_weight)
+                penalty_weight = weights.split_shift_penalty
+                objective_terms.append(shifts_worked * (-penalty_weight))
+                objective_terms.append(is_working * penalty_weight)
 
     # 2b. Opt-in role priority order bonus (overrides 50/50 rotation only for employees who enabled it)
     priority_emp_ids = {e.id for e in employees if _uses_role_priority(e)}

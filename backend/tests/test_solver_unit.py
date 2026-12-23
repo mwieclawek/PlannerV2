@@ -248,6 +248,8 @@ class TestSolverConstraints:
         # Add availability for both shifts
         session.add(Availability(user_id=user.id, date=today, shift_def_id=shift1.id, status=AvailabilityStatus.AVAILABLE))
         session.add(Availability(user_id=user.id, date=today, shift_def_id=shift2.id, status=AvailabilityStatus.AVAILABLE))
+        from app.models import UserPreferences
+        session.add(UserPreferences(user_id=user.id, tenant_id=user.tenant_id, prefer_longer_shifts=True))
         session.commit()
         
         service = SchedulerService(session)
@@ -279,6 +281,8 @@ class TestSolverConstraints:
         # Add availability
         session.add(Availability(user_id=user.id, date=today, shift_def_id=shift1.id, status=AvailabilityStatus.AVAILABLE))
         session.add(Availability(user_id=user.id, date=today, shift_def_id=shift2.id, status=AvailabilityStatus.AVAILABLE))
+        from app.models import UserPreferences
+        session.add(UserPreferences(user_id=user.id, tenant_id=user.tenant_id, prefer_longer_shifts=True))
         session.commit()
         
         service = SchedulerService(session)
