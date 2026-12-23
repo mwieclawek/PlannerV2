@@ -167,7 +167,10 @@ def _resolve_employee_month_context(
 
 def _uses_role_priority(emp: SolverEmployeeItem) -> bool:
     """True when employee opted into explicit role priority order (disables 50/50 rotation for them)."""
-    return bool(emp.prefer_role_order and len(set(emp.role_ids)) > 1 and emp.preferred_role_ids)
+    if not emp.prefer_role_order:
+        return False
+    unique_roles = set(emp.role_ids)
+    return len(unique_roles) > 1 and any(rid in unique_roles for rid in emp.preferred_role_ids)
 
 
 def _role_priority_bonus_map(emp: SolverEmployeeItem, step_bonus: int) -> Dict[int, int]:

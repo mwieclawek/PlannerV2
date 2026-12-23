@@ -291,6 +291,15 @@ def update_user_preferences(
     return build_preferences_response(session, user)
 
 
+_NOTIFICATION_CATEGORY_ALIASES: Dict[str, str] = {
+    "announcement": "announcements",
+    "giveaway": "giveaways",
+    "leave": "leaves",
+    "shift_change": "shift_changes",
+    "availability_reminder": "availability_reminders",
+}
+
+
 def is_notification_enabled(
     session: Session,
     user_id: UUID,
@@ -299,7 +308,9 @@ def is_notification_enabled(
     """Returns False only if the user explicitly muted the given notification category."""
     if not category:
         return True
-    field_name = NOTIFICATION_CATEGORY_FIELD_MAP.get(str(category))
+    key = str(category).strip().lower()
+    canonical = _NOTIFICATION_CATEGORY_ALIASES.get(key, key)
+    field_name = NOTIFICATION_CATEGORY_FIELD_MAP.get(canonical)
     if not field_name:
         return True
     prefs = session.get(UserPreferences, user_id)
@@ -343,6 +354,7 @@ def save_recurring_template(
     ).all()
     for row in existing:
         session.delete(row)
+    session.flush()
 
     # Deduplicate by (day_of_week, shift_def_id) keeping last entry
     dedup: Dict[tuple, RecurringAvailabilityItem] = {}
@@ -372,10 +384,19 @@ def apply_recurring_template(
 ) -> Dict[str, int]:
     if end_date < start_date:
         raise HTTPException(status_code=400, detail="end_date must be >= start_date")
+    if (end_date - start_date).days > 366:
+        raise HTTPException(status_code=400, detail="Zakres dat nie może przekraczać 366 dni")
 
     template_rows = session.exec(
         select(RecurringAvailability).where(RecurringAvailability.user_id == user.id)
     ).all()
+    if user.tenant_id is not None and template_rows:
+        valid_shift_ids = set(
+            session.exec(
+                select(ShiftDefinition.id).where(ShiftDefinition.tenant_id == user.tenant_id)
+            ).all()
+        )
+        template_rows = [r for r in template_rows if r.shift_def_id in valid_shift_ids]
     if not template_rows:
         return {"applied": 0, "skipped_leave_days": 0}
 

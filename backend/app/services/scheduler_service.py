@@ -429,9 +429,44 @@ class SchedulerService:
             month_avails = [a for a in month_avails if a.user_id in emp_ids]
 
         avail_map: Dict[Tuple[str, str, int], str] = {}
+        explicit_in_range_users: Set[UUID] = set()
         for a in month_avails:
             val = str(a.status.value) if hasattr(a.status, "value") else str(a.status)
             avail_map[(str(a.user_id), a.date.isoformat(), a.shift_def_id)] = val
+            if start_date <= a.date <= end_date:
+                explicit_in_range_users.add(a.user_id)
+
+        # Include recurring availability template fallback in target calculations for users with no explicit entries in [start_date, end_date]
+        from ..models import UserPreferences, RecurringAvailability
+        missing_explicit_ids = [uid for uid in emp_ids if uid not in explicit_in_range_users]
+        if missing_explicit_ids:
+            fallback_user_ids = [
+                p.user_id
+                for p in self.session.exec(
+                    select(UserPreferences).where(
+                        UserPreferences.user_id.in_(missing_explicit_ids),
+                        UserPreferences.use_template_as_solver_fallback == True,
+                    )
+                ).all()
+            ]
+            if fallback_user_ids:
+                valid_shift_ids = {s.id for s in shifts}
+                rec_rows = self.session.exec(
+                    select(RecurringAvailability).where(
+                        RecurringAvailability.user_id.in_(fallback_user_ids)
+                    )
+                ).all()
+                rec_by_user_dow: Dict[Tuple[UUID, int], List[RecurringAvailability]] = {}
+                for rec in rec_rows:
+                    if rec.shift_def_id in valid_shift_ids:
+                        rec_by_user_dow.setdefault((rec.user_id, int(rec.day_of_week)), []).append(rec)
+                for uid in fallback_user_ids:
+                    uid_s = str(uid)
+                    for d in days:
+                        d_iso = d.isoformat()
+                        for rec in rec_by_user_dow.get((uid, d.weekday()), []):
+                            val = str(rec.status.value) if hasattr(rec.status, "value") else str(rec.status)
+                            avail_map[(uid_s, d_iso, rec.shift_def_id)] = val
 
         # Pobierz zatwierdzone urlopy (LeaveRequest) w zakresie [start_date, window_end]
         approved_leaves = self.session.exec(

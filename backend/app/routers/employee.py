@@ -793,11 +793,12 @@ def offer_shift_giveaway(
         if tokens:
             background_tasks.add_task(send_push_to_tokens, tokens, title, body)
             
-    # 2. Notify Employee(s)
+    # 2. Notify Employee(s) (respecting notification preferences)
+    from ..services.preferences_service import is_notification_enabled
     if target_schedule:
         # Direct swap: notify only the target employee
         t_user = session.get(User, target_schedule.user_id)
-        if t_user:
+        if t_user and is_notification_enabled(session, t_user.id, "giveaways"):
             emp_title = "Propozycja wymiany zmiany!"
             emp_body = f"Pracownik {current_user.full_name} proponuje wymianę swojej zmiany na Twoją ({schedule.date} ↔ {target_schedule.date})."
             emp_notif = Notification(
@@ -808,7 +809,13 @@ def offer_shift_giveaway(
             session.add(emp_notif)
             emp_tokens = push_svc._get_user_tokens(t_user.id)
             if emp_tokens:
-                background_tasks.add_task(send_push_to_tokens, emp_tokens, emp_title, emp_body)
+                background_tasks.add_task(
+                    send_push_to_tokens,
+                    emp_tokens,
+                    emp_title,
+                    emp_body,
+                    {"category": "giveaways"},
+                )
     else:
         # Open giveaway: notify all eligible employees with required role
         eligible_employees = session.exec(
@@ -822,7 +829,7 @@ def offer_shift_giveaway(
         
         for emp in eligible_employees:
             emp_role_ids = [r.id for r in emp.job_roles] if hasattr(emp, 'job_roles') else []
-            if schedule.role_id in emp_role_ids:
+            if schedule.role_id in emp_role_ids and is_notification_enabled(session, emp.id, "giveaways"):
                 emp_title = "Nowa zmiana do wzięcia!"
                 emp_body = f"Pracownik {current_user.full_name} wystawił swoją zmianę na giełdę ({schedule.date})."
                 
@@ -835,7 +842,13 @@ def offer_shift_giveaway(
                 
                 emp_tokens = push_svc._get_user_tokens(emp.id)
                 if emp_tokens:
-                    background_tasks.add_task(send_push_to_tokens, emp_tokens, emp_title, emp_body)
+                    background_tasks.add_task(
+                        send_push_to_tokens,
+                        emp_tokens,
+                        emp_title,
+                        emp_body,
+                        {"category": "giveaways"},
+                    )
         
     session.commit()
     session.refresh(giveaway)
