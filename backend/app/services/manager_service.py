@@ -1423,25 +1423,33 @@ class ManagerService:
                         self.session.add(new_avail)
                 curr_date += timedelta(days=1)
                 
-        # Notify the employee
-        from ..models import Notification
-        status_text = "zaakceptowany" if approved else "odrzucony"
-        title = "Wniosek urlopowy rozpatrzony"
-        body = f"Twój wniosek urlopowy od {req.start_date} do {req.end_date} został {status_text}."
-        
-        notif = Notification(
-            user_id=req.user_id,
-            title=title,
-            body=body,
-        )
-        self.session.add(notif)
-        
-        if background_tasks:
-            from .push_service import PushService, send_push_to_tokens
-            push_svc = PushService(self.session)
-            tokens = push_svc._get_user_tokens(req.user_id)
-            if tokens:
-                background_tasks.add_task(send_push_to_tokens, tokens, title, body)
+        # Notify the employee (respecting notification preferences)
+        from .preferences_service import is_notification_enabled
+        if is_notification_enabled(self.session, req.user_id, "leaves"):
+            from ..models import Notification
+            status_text = "zaakceptowany" if approved else "odrzucony"
+            title = "Wniosek urlopowy rozpatrzony"
+            body = f"Twój wniosek urlopowy od {req.start_date} do {req.end_date} został {status_text}."
+            
+            notif = Notification(
+                user_id=req.user_id,
+                title=title,
+                body=body,
+            )
+            self.session.add(notif)
+            
+            if background_tasks:
+                from .push_service import PushService, send_push_to_tokens
+                push_svc = PushService(self.session)
+                tokens = push_svc._get_user_tokens(req.user_id)
+                if tokens:
+                    background_tasks.add_task(
+                        send_push_to_tokens,
+                        tokens,
+                        title,
+                        body,
+                        {"category": "leaves"},
+                    )
                 
                 
         self.session.commit()

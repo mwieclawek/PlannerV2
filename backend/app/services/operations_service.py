@@ -1219,9 +1219,13 @@ class OperationsService:
         notif_title = f"Nowe ogłoszenie: {ann.title}"
         notif_body = ann.content[:180] + ("..." if len(ann.content) > 180 else "")
 
+        from .preferences_service import is_notification_enabled
+
         all_tokens: List[str] = []
         for emp in active_employees:
             if emp.tenant_id != self.tenant_id:
+                continue
+            if not is_notification_enabled(self.session, emp.id, "announcements"):
                 continue
             self.session.add(
                 Notification(
@@ -1235,7 +1239,7 @@ class OperationsService:
         self.session.commit()
 
         if all_tokens:
-            push_data = {"type": "ANNOUNCEMENT", "announcement_id": str(ann.id)}
+            push_data = {"type": "ANNOUNCEMENT", "category": "announcements", "announcement_id": str(ann.id)}
             if background_tasks is not None:
                 background_tasks.add_task(send_push_to_tokens, all_tokens, notif_title, notif_body, push_data)
             else:

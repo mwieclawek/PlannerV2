@@ -654,12 +654,16 @@ class SchedulerService:
             summary=f"Opublikowano grafik na tydzień {start_date.strftime('%d.%m.%Y')} – {end_date.strftime('%d.%m.%Y')} (opublikowane zmiany: {count})"
         ))
                 
-        # Create notifications for affected users
+        # Create notifications for affected users (respecting notification preferences)
+        from .preferences_service import is_notification_enabled
+
         if background_tasks:
             from .push_service import PushService, send_push_to_tokens
             push_svc = PushService(self.session)
             
         for u_id in published_user_ids:
+            if not is_notification_enabled(self.session, u_id, "schedule_published"):
+                continue
             if had_already_published:
                 title = "Zaktualizowano grafik"
                 body = f"Twój grafik na okres {start_date} - {end_date} został zaktualizowany."
@@ -676,7 +680,13 @@ class SchedulerService:
             if background_tasks:
                 tokens = push_svc._get_user_tokens(u_id)
                 if tokens:
-                    background_tasks.add_task(send_push_to_tokens, tokens, title, body)
+                    background_tasks.add_task(
+                        send_push_to_tokens,
+                        tokens,
+                        title,
+                        body,
+                        {"category": "schedule_published"},
+                    )
 
         self.session.commit()
 

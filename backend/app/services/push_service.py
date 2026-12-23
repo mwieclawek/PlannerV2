@@ -80,11 +80,30 @@ class PushService:
         ).all()
         return [d.fcm_token for d in devices]
 
-    def send_push_notification(self, user_id: UUID, title: str, body: str, data: Optional[dict] = None) -> None:
+    def send_push_notification(
+        self,
+        user_id: UUID,
+        title: str,
+        body: str,
+        data: Optional[dict] = None,
+        category: Optional[str] = None,
+    ) -> None:
         """
         Sends a push notification to all devices registered for the user.
         If Firebase is not initialized, logs the intention instead.
         """
+        from .preferences_service import is_notification_enabled
+
+        effective_category = category
+        if not effective_category and data:
+            effective_category = data.get("category") or data.get("type")
+        if effective_category and not is_notification_enabled(self.session, user_id, str(effective_category).lower()):
+            logger.info(
+                f"[PUSH] Pominięto powiadomienie '{title}' dla user_id={user_id} "
+                f"(wyłączona kategoria: {effective_category})."
+            )
+            return
+
         tokens = self._get_user_tokens(user_id)
         if not tokens:
             logger.warning(

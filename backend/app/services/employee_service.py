@@ -428,6 +428,9 @@ class EmployeeService:
                 )
             ).first()
             if not already_notified:
+                from .preferences_service import is_notification_enabled
+                if not is_notification_enabled(self.session, current_user.id, "attendance"):
+                    continue
                 notif_body = (
                     f"Minęło 30 minut od zakończenia Twojej zmiany '{shift.name}' "
                     f"({shift.start_time.strftime('%H:%M')} - {shift.end_time.strftime('%H:%M')}) "
@@ -443,7 +446,13 @@ class EmployeeService:
                 commit_needed = True
                 tokens = push_svc._get_user_tokens(current_user.id)
                 if tokens and background_tasks is not None:
-                    background_tasks.add_task(send_push_to_tokens, tokens, notif_title, notif_body)
+                    background_tasks.add_task(
+                        send_push_to_tokens,
+                        tokens,
+                        notif_title,
+                        notif_body,
+                        {"category": "attendance"},
+                    )
 
         if commit_needed:
             self.session.commit()

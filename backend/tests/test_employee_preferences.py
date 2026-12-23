@@ -279,3 +279,103 @@ async def test_recurring_availability_template_crud_tenant_check_and_apply(
     assert reapply_yes.json()["applied"] == 1
     session.refresh(saved_avails[0])
     assert saved_avails[0].status == AvailabilityStatus.AVAILABLE
+
+
+def test_notification_preferences_suppress_disabled_categories(session: Session, monkeypatch):
+    from fastapi import BackgroundTasks
+    from app.models import UserDevice
+    from app.services.availability_reminder_service import AvailabilityReminderService
+    from app.services.push_service import PushService
+    from app.services.scheduler_service import SchedulerService
+
+    cfg = RestaurantConfig(name="Notif Resto", slug="notif-resto")
+    session.add(cfg)
+    session.commit()
+    session.refresh(cfg)
+
+    role = JobRole(name="Kelner", color_hex="#111111", tenant_id=cfg.id)
+    shift = ShiftDefinition(name="Rano", start_time=time(8, 0), end_time=time(16, 0), tenant_id=cfg.id)
+    u_muted = User(
+        username="u_muted",
+        email="u_muted@test.pl",
+        password_hash="h",
+        full_name="Muted User",
+        role_system=RoleSystem.EMPLOYEE,
+        tenant_id=cfg.id,
+    )
+    u_active = User(
+        username="u_active",
+        email="u_active@test.pl",
+        password_hash="h",
+        full_name="Active User",
+        role_system=RoleSystem.EMPLOYEE,
+        tenant_id=cfg.id,
+    )
+    session.add_all([role, shift, u_muted, u_active])
+    session.commit()
+    session.refresh(role)
+    session.refresh(shift)
+    session.refresh(u_muted)
+    session.refresh(u_active)
+
+    session.add(UserDevice(user_id=u_muted.id, fcm_token="tok_muted"))
+    session.add(UserDevice(user_id=u_active.id, fcm_token="tok_active"))
+    session.add(
+        UserPreferences(
+            user_id=u_muted.id,
+            tenant_id=cfg.id,
+            notify_schedule_published=False,
+            notify_availability_reminders=False,
+            notify_giveaways=True,
+        )
+    )
+    session.add(
+        Schedule(
+            date=date(2027, 1, 11),
+            shift_def_id=shift.id,
+            user_id=u_muted.id,
+            role_id=role.id,
+            is_published=False,
+        )
+    )
+    session.add(
+        Schedule(
+            date=date(2027, 1, 11),
+            shift_def_id=shift.id,
+            user_id=u_active.id,
+            role_id=role.id,
+            is_published=False,
+        )
+    )
+    session.commit()
+
+    # 1. PushService.send_push_notification respects category
+    sent_calls = []
+    import app.services.push_service as push_mod
+    monkeypatch.setattr(push_mod, "send_push_to_tokens", lambda tokens, title, body, *a, **kw: sent_calls.append(tokens))
+
+    ps = PushService(session)
+    ps.send_push_notification(u_muted.id, "T", "B", category="schedule_published")
+    assert sent_calls == []
+    ps.send_push_notification(u_muted.id, "T", "B", category="giveaways")
+    assert sent_calls == [["tok_muted"]]
+
+    # 2. publish_schedule skips muted user's in-app Notification and push
+    bg = BackgroundTasks()
+    sched_svc = SchedulerService(session, cfg.id)
+    sched_svc.publish_schedule(date(2027, 1, 11), date(2027, 1, 17), background_tasks=bg)
+    notifs_muted = session.exec(select(Notification).where(Notification.user_id == u_muted.id)).all()
+    notifs_active = session.exec(select(Notification).where(Notification.user_id == u_active.id)).all()
+    assert len(notifs_muted) == 0
+    assert len(notifs_active) == 1
+    push_tasks = [t for t in bg.tasks if t.func is push_mod.send_push_to_tokens]
+    assert len(push_tasks) == 1
+    assert push_tasks[0].args[0] == ["tok_active"]
+
+    # 3. AvailabilityReminderService skips muted user
+    rem_svc = AvailabilityReminderService(session)
+    rem_res = rem_svc.send_reminders(cfg.id, date(2027, 1, 18), date(2027, 1, 24), reminder_type="manual")
+    assert rem_res["sent_count"] == 1
+    assert str(u_active.id) in rem_res["notified_user_ids"]
+    assert str(u_muted.id) not in rem_res["notified_user_ids"]
+

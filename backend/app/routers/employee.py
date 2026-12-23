@@ -1216,19 +1216,27 @@ def claim_giveaway(
     from ..services.push_service import PushService, send_push_to_tokens
     push_svc = PushService(session)
     
-    # Notify original employee
-    title = "Zmiana przejęta"
-    body = f"Twoja zmiana z dnia {schedule.date} została przejęta przez {current_user.full_name}."
-    notif = Notification(
-        user_id=giveaway.offered_by,
-        title=title,
-        body=body,
-    )
-    session.add(notif)
-    
-    tokens = push_svc._get_user_tokens(giveaway.offered_by)
-    if tokens:
-        background_tasks.add_task(send_push_to_tokens, tokens, title, body)
+    # Notify original employee (respecting notification preferences)
+    from ..services.preferences_service import is_notification_enabled
+    if is_notification_enabled(session, giveaway.offered_by, "giveaways"):
+        title = "Zmiana przejęta"
+        body = f"Twoja zmiana z dnia {schedule.date} została przejęta przez {current_user.full_name}."
+        notif = Notification(
+            user_id=giveaway.offered_by,
+            title=title,
+            body=body,
+        )
+        session.add(notif)
+        
+        tokens = push_svc._get_user_tokens(giveaway.offered_by)
+        if tokens:
+            background_tasks.add_task(
+                send_push_to_tokens,
+                tokens,
+                title,
+                body,
+                {"category": "giveaways"},
+            )
     
     # Notify managers
     managers = session.exec(select(User).where(User.role_system == RoleSystem.MANAGER, User.tenant_id == current_user.tenant_id)).all()

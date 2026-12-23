@@ -192,11 +192,15 @@ class AvailabilityReminderService:
             dl_dt = datetime.fromisoformat(status["deadline_at"]).astimezone(WARSAW_TZ)
             body += f" Termin: {dl_dt.strftime('%d.%m.%Y, godz. %H:%M')}."
 
+        from .preferences_service import is_notification_enabled
+
         push_svc = PushService(self.session)
         notified_ids: List[str] = []
 
         for target in missing_targets:
             uid = UUID(target["user_id"])
+            if not is_notification_enabled(self.session, uid, "availability_reminders"):
+                continue
             self.session.add(
                 Notification(
                     user_id=uid,
@@ -206,11 +210,12 @@ class AvailabilityReminderService:
             )
             tokens = push_svc._get_user_tokens(uid)
             if tokens:
+                push_data = {"category": "availability_reminders"}
                 if background_tasks is not None:
-                    background_tasks.add_task(send_push_to_tokens, tokens, title, body)
+                    background_tasks.add_task(send_push_to_tokens, tokens, title, body, push_data)
                 else:
                     try:
-                        send_push_to_tokens(tokens, title, body)
+                        send_push_to_tokens(tokens, title, body, push_data)
                     except Exception:
                         logger.exception("Failed sending availability reminder push to %s", uid)
             notified_ids.append(target["user_id"])
