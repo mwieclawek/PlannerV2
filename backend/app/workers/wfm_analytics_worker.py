@@ -558,7 +558,7 @@ async def run_analytics_worker_consumer(stop_event: Optional[asyncio.Event] = No
                                     result = await asyncio.to_thread(process_analytics_task_message, data)
                                 except asyncio.CancelledError:
                                     logger.warning(
-                                        f"[WFM ANALYTICS WORKER] Przerwano zadanie job_id={job_id} podczas shutdown — ponowne kolejkowanie (requeue)."
+                                        f"[WFM ANALYTICS WORKER] Przerwano zadanie job_id={job_id} podczas shutdown - ponowne kolejkowanie (requeue)."
                                     )
                                     with Session(engine) as err_session:
                                         fail_or_requeue_worker_job(

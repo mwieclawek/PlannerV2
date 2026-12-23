@@ -47,7 +47,7 @@ async def test_preferences_defaults_and_update(
     res = await client.get("/employee/preferences", headers=employee_headers)
     assert res.status_code == 200
     data = res.json()
-    assert data["gcal_title_template"] == "{rola} — {restauracja}"
+    assert data["gcal_title_template"] == "{rola} - {restauracja}"
     tokens = [p["token"] for p in data["available_gcal_placeholders"]]
     assert tokens == ["{rola}", "{zmiana}", "{restauracja}", "{godziny}"]
     assert "{coworkers}" not in tokens
@@ -151,7 +151,7 @@ def test_gcal_build_event_respects_user_preferences(session: Session):
 
     # Default (Issue #27): title contains role and restaurant
     ev_default = gcal._build_event(u1, s1, shift)
-    assert ev_default["summary"] == "Barista — Bistro Alfa"
+    assert ev_default["summary"] == "Barista - Bistro Alfa"
     assert ev_default["location"] == "ul. Kwiatowa 5"
     assert ev_default["reminders"] == {"useDefault": True}
     assert "Współpracownicy:" not in ev_default["description"]

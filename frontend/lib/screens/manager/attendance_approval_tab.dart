@@ -771,7 +771,7 @@ class _AttendanceApprovalTabState extends ConsumerState<AttendanceApprovalTab>
                                         Text('Data: ${attendance['date']}'),
                                         if (attendance['is_absent'] == true)
                                           Text(
-                                            '🚫 NIEOBECNY — Powód: ${attendance['absence_reason'] ?? 'Brak'}',
+                                            '🚫 NIEOBECNY - Powód: ${attendance['absence_reason'] ?? 'Brak'}',
                                             style: TextStyle(
                                               color:
                                                   Colors.deepOrange.shade800,

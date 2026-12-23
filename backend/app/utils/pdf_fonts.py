@@ -80,7 +80,7 @@ def register_polish_pdf_fonts() -> Tuple[str, str]:
                 )
 
     logger.warning(
-        "[PDF FONTS] Nie znaleziono czcionki TTF z polskimi znakami — fallback na Helvetica."
+        "[PDF FONTS] Nie znaleziono czcionki TTF z polskimi znakami - fallback na Helvetica."
     )
     _REGISTERED_FONTS = ("Helvetica", "Helvetica-Bold")
     return _REGISTERED_FONTS

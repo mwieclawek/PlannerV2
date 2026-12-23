@@ -336,8 +336,8 @@ class _RestaurantConfigTabState extends ConsumerState<_RestaurantConfigTab> {
                                   ),
                                   subtitle: Text(
                                     _requireAttendanceRegistration
-                                        ? 'Włączona — powiadomienie wysyłane 30 min po zakończeniu zmiany w razie braku wpisu'
-                                        : 'Wyłączona — brak automatycznych przypomnień o rejestracji obecności',
+                                        ? 'Włączona - powiadomienie wysyłane 30 min po zakończeniu zmiany w razie braku wpisu'
+                                        : 'Wyłączona - brak automatycznych przypomnień o rejestracji obecności',
                                   ),
                                   secondary: Icon(
                                     Icons.fact_check_outlined,
@@ -426,8 +426,8 @@ class _RestaurantConfigTabState extends ConsumerState<_RestaurantConfigTab> {
                               title: const Text('Pula napiwków (Tip Pool)'),
                               subtitle: Text(
                                 _enableTipPool
-                                    ? 'Włączona — rozliczanie napiwków widoczne w Operacjach i Obecności'
-                                    : 'Wyłączona — moduł napiwków ukryty w całej aplikacji',
+                                    ? 'Włączona - rozliczanie napiwków widoczne w Operacjach i Obecności'
+                                    : 'Wyłączona - moduł napiwków ukryty w całej aplikacji',
                               ),
                               secondary: Icon(
                                 Icons.volunteer_activism_outlined,
@@ -449,8 +449,8 @@ class _RestaurantConfigTabState extends ConsumerState<_RestaurantConfigTab> {
                               title: const Text('Wymagaj wykonania checklisty'),
                               subtitle: Text(
                                 _requireChecklists
-                                    ? 'Włączona — pracownik musi uzupełnić lub uzasadnić pominięcie checklisty przy rejestracji wyjścia'
-                                    : 'Wyłączona — rejestracja wyjścia bez wymogu checklisty',
+                                    ? 'Włączona - pracownik musi uzupełnić lub uzasadnić pominięcie checklisty przy rejestracji wyjścia'
+                                    : 'Wyłączona - rejestracja wyjścia bez wymogu checklisty',
                               ),
                               secondary: Icon(
                                 Icons.checklist_rtl_outlined,
@@ -472,8 +472,8 @@ class _RestaurantConfigTabState extends ConsumerState<_RestaurantConfigTab> {
                               title: const Text('Moduł Zamknięcia Dnia i Labor Cost'),
                               subtitle: Text(
                                 _enableDailyCloseout
-                                    ? 'Włączony — wskaźnik Labor Cost i rozliczenie utargu widoczne na pulpicie managera'
-                                    : 'Wyłączony — moduł zamknięcia dnia ukryty na pulpicie',
+                                    ? 'Włączony - wskaźnik Labor Cost i rozliczenie utargu widoczne na pulpicie managera'
+                                    : 'Wyłączony - moduł zamknięcia dnia ukryty na pulpicie',
                               ),
                               secondary: Icon(
                                 Icons.payments_outlined,
@@ -495,8 +495,8 @@ class _RestaurantConfigTabState extends ConsumerState<_RestaurantConfigTab> {
                               title: const Text('Moduł POS / Kuchnia'),
                               subtitle: Text(
                                 _posEnabled
-                                    ? 'Włączony — ikona POS widoczna w panelu'
-                                    : 'Wyłączony — moduł POS ukryty',
+                                    ? 'Włączony - ikona POS widoczna w panelu'
+                                    : 'Wyłączony - moduł POS ukryty',
                               ),
                               secondary: Icon(
                                 Icons.restaurant,

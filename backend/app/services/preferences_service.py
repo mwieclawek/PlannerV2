@@ -27,7 +27,7 @@ from ..schemas.preferences import (
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_GCAL_TITLE_TEMPLATE = "{rola} — {restauracja}"
+DEFAULT_GCAL_TITLE_TEMPLATE = "{rola} - {restauracja}"
 
 GCAL_PLACEHOLDERS: List[Dict[str, str]] = [
     {"token": "{rola}", "label": "Rola"},
@@ -132,7 +132,7 @@ def render_gcal_event(
     raw_template = (prefs.gcal_title_template or "").strip() or DEFAULT_GCAL_TITLE_TEMPLATE
     summary = _safe_replace_template(raw_template, mapping)
     if not summary:
-        summary = f"{role_name} — {restaurant_name}"
+        summary = f"{role_name} - {restaurant_name}"
 
     desc_lines: List[str] = []
     if prefs.gcal_include_restaurant_name:

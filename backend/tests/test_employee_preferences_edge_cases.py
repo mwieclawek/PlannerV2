@@ -237,7 +237,7 @@ def test_max_shift_duration_hours_edge_cases(session: Session):
         ShiftDefinition(name="S6", start_time=time(8, 0), end_time=time(14, 0), tenant_id=t_a.id),
         ShiftDefinition(name="S85", start_time=time(20, 0), end_time=time(4, 30), tenant_id=t_a.id),
         ShiftDefinition(name="S8", start_time=time(22, 0), end_time=time(6, 0), tenant_id=t_a.id),
-        # Foreign tenant B has a 14h shift — must NOT leak into tenant A
+        # Foreign tenant B has a 14h shift - must NOT leak into tenant A
         ShiftDefinition(name="B14", start_time=time(6, 0), end_time=time(20, 0), tenant_id=t_b.id),
     ])
     session.commit()
@@ -308,7 +308,7 @@ def test_gcal_render_and_build_event_edge_cases(session: Session):
 
     p_empty = UserPreferences(user_id=u_me.id, tenant_id=cfg.id, gcal_title_template="   ")
     rendered_empty = render_gcal_event(p_empty, "Barista", "Poranna", "Kawiarnia", "08:00 - 16:00")
-    assert rendered_empty["summary"] == "Barista — Kawiarnia"
+    assert rendered_empty["summary"] == "Barista - Kawiarnia"
 
     # 2. All include flags False -> empty description, no location; reminder 0 -> overrides: []
     p_min = UserPreferences(
@@ -345,10 +345,10 @@ def test_gcal_render_and_build_event_edge_cases(session: Session):
     gcal = GoogleCalendarService(session)
     s_me_no_role = Schedule(date=d, shift_def_id=shift.id, user_id=u_me.id, role_id=None, is_published=True)
     ev_no_role = gcal._build_event(u_me, s_me_no_role, shift)
-    assert ev_no_role["summary"] == "Pracownik — Kawiarnia Test"
+    assert ev_no_role["summary"] == "Pracownik - Kawiarnia Test"
 
     ev_alone = gcal._build_event(u_me, s_me, shift)
-    assert ev_alone["summary"] == "Barista — Kawiarnia Test"
+    assert ev_alone["summary"] == "Barista - Kawiarnia Test"
     assert "Na zmianie:" not in ev_alone["description"]
     assert "location" not in ev_alone  # whitespace address omitted
     assert ev_alone["reminders"] == {

@@ -143,7 +143,7 @@ async def run_solver_worker_consumer(stop_event: Optional[asyncio.Event] = None)
                                 result = await asyncio.to_thread(process_solver_payload_message, payload_obj)
                             except asyncio.CancelledError:
                                 logger.warning(
-                                    f"[SOLVER WORKER] Przerwano zadanie CP-SAT job_id={job_id} podczas shutdown — ponowne kolejkowanie (requeue)."
+                                    f"[SOLVER WORKER] Przerwano zadanie CP-SAT job_id={job_id} podczas shutdown - ponowne kolejkowanie (requeue)."
                                 )
                                 raise
                             except Exception as exc:

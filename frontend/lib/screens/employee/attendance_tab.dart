@@ -776,7 +776,7 @@ class _AttendanceTabState extends ConsumerState<AttendanceTab> {
                       isAbsent
                           ? Text(
                             absenceReason.isNotEmpty
-                                ? 'Nieobecny — Powód: $absenceReason'
+                                ? 'Nieobecny - Powód: $absenceReason'
                                 : 'Nieobecny na zmianie',
                             style: TextStyle(
                               color: Colors.deepOrange.shade800,

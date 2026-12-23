@@ -405,7 +405,7 @@ class AvailabilityGridState extends ConsumerState<AvailabilityGrid> {
         if (!silentIfEmpty) {
           AppToast.show(
             context,
-            'Brak zapisanego stałego szablonu — ustaw go w preferencjach',
+            'Brak zapisanego stałego szablonu - ustaw go w preferencjach',
             type: ToastType.info,
           );
         }
@@ -462,7 +462,7 @@ class AvailabilityGridState extends ConsumerState<AvailabilityGrid> {
       _syncUnsavedProvider();
       AppToast.show(
         context,
-        'Wczytano stały szablon ($applied pozycji) — kliknij Zapisz',
+        'Wczytano stały szablon ($applied pozycji) - kliknij Zapisz',
         type: ToastType.info,
       );
     } catch (e) {
@@ -645,7 +645,7 @@ class AvailabilityGridState extends ConsumerState<AvailabilityGrid> {
           ),
         ),
 
-        // Save bar — visible whenever ANY week has unsaved drafts
+        // Save bar - visible whenever ANY week has unsaved drafts
         if (_dirtyWeeks.isNotEmpty)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),

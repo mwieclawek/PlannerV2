@@ -231,7 +231,7 @@ def recover_stale_worker_jobs(
                 job.started_at = None
                 reason = (
                     f"Zadanie {job.job_type} (job_id={job.job_id}) utknęło w statusie {prev_status} "
-                    f"przez {elapsed_sec}s (limit {effective_timeout}s) — przywrócono do kolejki "
+                    f"przez {elapsed_sec}s (limit {effective_timeout}s) - przywrócono do kolejki "
                     f"(próba {job.retry_count}/{job.max_retries})."
                 )
                 job.error_message = reason
@@ -247,7 +247,7 @@ def recover_stale_worker_jobs(
                 job.finished_at = current_time
                 reason = (
                     f"Zadanie {job.job_type} (job_id={job.job_id}) utknęło w statusie {prev_status} "
-                    f"przez {elapsed_sec}s (limit {effective_timeout}s) — oznaczono jako FAILED."
+                    f"przez {elapsed_sec}s (limit {effective_timeout}s) - oznaczono jako FAILED."
                 )
                 job.error_message = reason
                 job.updated_at = current_time

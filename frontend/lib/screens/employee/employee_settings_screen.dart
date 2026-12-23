@@ -27,7 +27,7 @@ class _EmployeeSettingsScreenState
   ];
 
   static const List<String> _gcalPresets = [
-    '{rola} — {restauracja}',
+    '{rola} - {restauracja}',
     '{rola} ({zmiana})',
     '{restauracja}: {rola}',
     '{zmiana} • {rola} ({godziny})',
@@ -134,7 +134,7 @@ class _EmployeeSettingsScreenState
     final sampleRole =
         _orderedRoles.isNotEmpty ? _orderedRoles.first.name : 'Barista';
     final raw = _gcalTitleCtrl.text.trim().isEmpty
-        ? '{rola} — {restauracja}'
+        ? '{rola} - {restauracja}'
         : _gcalTitleCtrl.text.trim();
     return raw
         .replaceAll('{rola}', sampleRole)
@@ -169,7 +169,7 @@ class _EmployeeSettingsScreenState
       final api = ref.read(apiServiceProvider);
       final payload = {
         'gcal_title_template': _gcalTitleCtrl.text.trim().isEmpty
-            ? '{rola} — {restauracja}'
+            ? '{rola} - {restauracja}'
             : _gcalTitleCtrl.text.trim(),
         'gcal_include_role': _gcalIncludeRole,
         'gcal_include_shift_name': _gcalIncludeShiftName,
@@ -473,7 +473,7 @@ class _EmployeeSettingsScreenState
                         controller: _gcalTitleCtrl,
                         decoration: const InputDecoration(
                           labelText: 'Szablon tytułu wydarzenia',
-                          hintText: '{rola} — {restauracja}',
+                          hintText: '{rola} - {restauracja}',
                         ),
                       ),
                       const SizedBox(height: 8),
@@ -673,7 +673,7 @@ class _EmployeeSettingsScreenState
                   // 3. Recurring weekly availability template
                   _sectionCard(
                     icon: Icons.repeat_rounded,
-                    title: 'Stała dyspozycyjność (szablon Pon–Nd)',
+                    title: 'Stała dyspozycyjność (szablon Pon-Nd)',
                     subtitle:
                         'Klikaj komórki: brak → Chcę (zielony) → Nie mogę (czerwony). Możesz potem jednym klikiem wczytać szablon w zakładce Dostępność.',
                     children: [
@@ -688,7 +688,7 @@ class _EmployeeSettingsScreenState
                           value: 'autofill',
                           title: 'Automatycznie wypełniaj (bez zapisu)',
                           subtitle:
-                              'Po otwarciu pustego tygodnia szablon wypełnia siatkę jako wersję roboczą — musisz kliknąć Zapisz, aby złożyć dyspozycyjność.',
+                              'Po otwarciu pustego tygodnia szablon wypełnia siatkę jako wersję roboczą - musisz kliknąć Zapisz, aby złożyć dyspozycyjność.',
                         ),
                         (
                           value: 'auto_submit',
@@ -841,7 +841,7 @@ class _EmployeeSettingsScreenState
                                                   ),
                                                 ),
                                                 Text(
-                                                  '${shift.startTime.substring(0, 5)}–${shift.endTime.substring(0, 5)}',
+                                                  '${shift.startTime.substring(0, 5)}-${shift.endTime.substring(0, 5)}',
                                                   style: TextStyle(
                                                     fontSize: 10.5,
                                                     color: Colors.grey.shade600,

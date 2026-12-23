@@ -239,7 +239,7 @@ def test_sync_schedule_summary_with_restaurant_config(session: Session, test_use
     assert result is True
     assert len(captured_requests) == 1
     body = captured_requests[0]["json"]
-    assert body["summary"] == "Kelner — Trattoria Test"
+    assert body["summary"] == "Kelner - Trattoria Test"
     assert "Poranna" in body["description"]
 
 

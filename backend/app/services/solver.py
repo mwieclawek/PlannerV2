@@ -36,7 +36,7 @@ def _load_cp_model() -> Any:
             if isinstance(first_err, ModuleNotFoundError) and first_err.name == "ortools" and "ortools" not in sys.modules:
                 raise
             logger.warning(
-                "[SOLVER] Wykryto częściowo zainicjalizowany import pandas/ortools (%s) — czyszczenie sys.modules i ponowienie.",
+                "[SOLVER] Wykryto częściowo zainicjalizowany import pandas/ortools (%s) - czyszczenie sys.modules i ponowienie.",
                 first_err,
             )
             # Clear only pandas/dateutil modules (never ortools *_pb2 to avoid Protobuf duplicate descriptor errors)
@@ -286,7 +286,7 @@ def solve_to_dto(payload_input: Union[SolverInputDTO, Dict[str, Any], str]) -> S
     100% bezstanowa funkcja Pure-Compute:
     przyjmuje `SolverInputDTO` (obiekt Pydantic, dict lub JSON string),
     uruchamia solver OR-Tools CP-SAT i zwraca ścisły kontrakt `SolverResultDTO`
-    z wygenerowanymi przypisaniami oraz listą `DecisionExplanationDTO` — bez sesji DB.
+    z wygenerowanymi przypisaniami oraz listą `DecisionExplanationDTO` - bez sesji DB.
     """
     if isinstance(payload_input, str):
         payload = SolverInputDTO.model_validate_json(payload_input)
@@ -1167,7 +1167,7 @@ def solve_to_dto(payload_input: Union[SolverInputDTO, Dict[str, Any], str]) -> S
                             f"{cause_str} [tenant:{tid}]."
                         )
                     deficit_details[f"{d_iso} | {s_name} ({r_name})"] = (
-                        f"wymagano {required}, obsadzono {assigned} (brak: {missing}) — {cause_str}"
+                        f"wymagano {required}, obsadzono {assigned} (brak: {missing}) - {cause_str}"
                     )
                     deficit_explanations.append({
                         "date": d_iso,

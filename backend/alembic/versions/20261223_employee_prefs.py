@@ -28,7 +28,7 @@ def upgrade() -> None:
             'user_preferences',
             sa.Column('user_id', sa.Uuid(), nullable=False),
             sa.Column('tenant_id', sa.Integer(), nullable=True),
-            sa.Column('gcal_title_template', sa.String(length=120), nullable=False, server_default='{role} — {restaurant}'),
+            sa.Column('gcal_title_template', sa.String(length=120), nullable=False, server_default='{rola} - {restauracja}'),
             sa.Column('gcal_include_role', sa.Boolean(), nullable=False, server_default=sa.true()),
             sa.Column('gcal_include_shift_name', sa.Boolean(), nullable=False, server_default=sa.true()),
             sa.Column('gcal_include_restaurant_name', sa.Boolean(), nullable=False, server_default=sa.true()),

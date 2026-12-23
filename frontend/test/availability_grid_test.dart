@@ -107,7 +107,7 @@ void main() {
       expect(gridKey.currentState!.dirtyWeeksCount, equals(1));
       expect(find.text('Zapisz zmiany'), findsOneWidget);
 
-      // Navigate to Week 2 — Week 1 draft must remain kept
+      // Navigate to Week 2 - Week 1 draft must remain kept
       weekNotifier.value = week2;
       await tester.pumpAndSettle();
       expect(gridKey.currentState!.dirtyWeeksCount, equals(1));
@@ -120,7 +120,7 @@ void main() {
       expect(find.text('Zapisz zmiany'), findsOneWidget);
       expect(find.textContaining('Zapisz wszystkie zmiany'), findsOneWidget);
 
-      // Navigate back to Week 1 — unsaved drafts still present
+      // Navigate back to Week 1 - unsaved drafts still present
       weekNotifier.value = week1;
       await tester.pumpAndSettle();
       expect(gridKey.currentState!.dirtyWeeksCount, equals(2));

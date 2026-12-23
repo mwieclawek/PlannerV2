@@ -24,7 +24,7 @@ class _FakePreferencesApi extends ApiService {
   @override
   Future<UserPreferencesModel> getEmployeePreferences() async {
     return const UserPreferencesModel(
-      gcalTitleTemplate: '{rola} — {restauracja}',
+      gcalTitleTemplate: '{rola} - {restauracja}',
       maxShiftDurationHours: 8.5,
       assignedRoles: [
         EmployeeAssignedRoleItem(id: 1, name: 'Kelner', colorHex: '#2196F3'),
@@ -120,10 +120,10 @@ void main() {
       await tester.pumpAndSettle();
 
       // Google Calendar live preview contains role and ONLY preset ChoiceChips (row 1 placeholder ActionChips removed)
-      expect(find.text('Kelner — Restauracja'), findsOneWidget);
+      expect(find.text('Kelner - Restauracja'), findsOneWidget);
       expect(find.text('Rola ({rola})'), findsNothing);
       expect(find.text('Restauracja ({restauracja})'), findsNothing);
-      expect(find.widgetWithText(ChoiceChip, '{rola} — {restauracja}'), findsOneWidget);
+      expect(find.widgetWithText(ChoiceChip, '{rola} - {restauracja}'), findsOneWidget);
       expect(find.widgetWithText(ChoiceChip, '{rola} ({zmiana})'), findsOneWidget);
       expect(find.widgetWithText(ChoiceChip, '{restauracja}: {rola}'), findsOneWidget);
       expect(find.widgetWithText(ChoiceChip, '{zmiana} • {rola} ({godziny})'), findsOneWidget);

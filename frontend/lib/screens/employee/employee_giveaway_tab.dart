@@ -78,7 +78,7 @@ class _EmployeeGiveawayTabState extends ConsumerState<EmployeeGiveawayTab> {
                   ),
                 ],
                 Text(
-                  '${g['shift_name'] ?? ''} — ${g['date'] ?? ''}',
+                  '${g['shift_name'] ?? ''} - ${g['date'] ?? ''}',
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
                 Text('${g['start_time']} – ${g['end_time']}'),

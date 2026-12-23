@@ -111,7 +111,7 @@ async def run_all_workers(
         )
         if still_running:
             logger.warning(
-                f"[WORKERS MAIN] Przekroczono timeout graceful shutdown ({effective_shutdown_timeout}s) — "
+                f"[WORKERS MAIN] Przekroczono timeout graceful shutdown ({effective_shutdown_timeout}s) - "
                 f"anulowanie {len(still_running)} zadań (transakcje zostaną wycofane i przywrócone do kolejki)."
             )
             for t in still_running:

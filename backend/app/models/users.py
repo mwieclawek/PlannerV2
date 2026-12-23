@@ -160,7 +160,7 @@ class UserPreferences(SQLModel, table=True):
     tenant_id: Optional[int] = Field(default=None, foreign_key="restaurantconfig.id", index=True)
 
     # Google Calendar formatting
-    gcal_title_template: str = Field(default="{rola} — {restauracja}", max_length=120)
+    gcal_title_template: str = Field(default="{rola} - {restauracja}", max_length=120)
     gcal_include_role: bool = Field(default=True)
     gcal_include_shift_name: bool = Field(default=True)
     gcal_include_restaurant_name: bool = Field(default=True)

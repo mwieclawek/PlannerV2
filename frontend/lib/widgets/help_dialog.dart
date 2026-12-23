@@ -62,7 +62,7 @@ class HelpDialog extends StatelessWidget {
                     items: const [
                       'Na zakładce Home widzisz dzisiejszy grafik w widoku dziennym lub tygodniowym.',
                       'W zakładce Grafik możesz generować automatyczne grafiki i edytować je ręcznie.',
-                      'Po wygenerowaniu grafik jest w trybie szkicu — zapisz zmiany przyciskiem "Zapisz".',
+                      'Po wygenerowaniu grafik jest w trybie szkicu - zapisz zmiany przyciskiem "Zapisz".',
                     ],
                   ),
                   _HelpSection(
@@ -96,7 +96,7 @@ class HelpDialog extends StatelessWidget {
                     title: 'Zarządzanie zespołem',
                     items: const [
                       'Konta pracowników tworzy manager w zakładce "Zespół".',
-                      'Można dezaktywować użytkownika — nie będzie mógł się zalogować.',
+                      'Można dezaktywować użytkownika - nie będzie mógł się zalogować.',
                       'Przypisz role (stanowiska), aby pracownik pojawiał się w grafiku.',
                     ],
                   ),
@@ -105,7 +105,7 @@ class HelpDialog extends StatelessWidget {
                     title: 'Konfiguracja',
                     items: const [
                       'Zdefiniuj role (np. Kelner, Barista) i zmiany (np. Rano 8-16).',
-                      'Ustaw wymagania kadrowe — ile osób na każdym stanowisku w danym dniu.',
+                      'Ustaw wymagania kadrowe - ile osób na każdym stanowisku w danym dniu.',
                     ],
                   ),
                   const SizedBox(height: 8),

@@ -1038,7 +1038,7 @@ class _SchedulerTabState extends ConsumerState<SchedulerTab> {
         builder: (ctx) => AlertDialog(
           title: const Text('Niezapisane zmiany'),
           content: const Text(
-            'Masz niezapisane zmiany w szkicu. PDF zostanie wygenerowany na podstawie ostatnio zapisanego grafiku — zapisać przed eksportem?',
+            'Masz niezapisane zmiany w szkicu. PDF zostanie wygenerowany na podstawie ostatnio zapisanego grafiku - zapisać przed eksportem?',
           ),
           actions: [
             TextButton(

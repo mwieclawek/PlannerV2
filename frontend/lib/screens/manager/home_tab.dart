@@ -375,7 +375,7 @@ class _HomeTabState extends ConsumerState<HomeTab> {
     int minHour,
     double pixelsPerMinute,
   ) {
-    // Simple column layout — group overlapping events into columns
+    // Simple column layout - group overlapping events into columns
     final widgets = <Widget>[];
     final columns = <List<_TimelineEntry>>[];
 

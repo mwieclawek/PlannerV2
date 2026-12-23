@@ -61,7 +61,7 @@ def install_signal_handlers(
             sig_name = str(sig_num)
         if not stop_event.is_set():
             target_logger.info(
-                f"[{worker_name}] Otrzymano sygnał {sig_name} — rozpoczynanie graceful shutdown..."
+                f"[{worker_name}] Otrzymano sygnał {sig_name} - rozpoczynanie graceful shutdown..."
             )
             stop_event.set()
 

@@ -2757,7 +2757,7 @@ class UserPreferencesModel {
   final String gcalPreviewDescription;
 
   const UserPreferencesModel({
-    this.gcalTitleTemplate = '{rola} — {restauracja}',
+    this.gcalTitleTemplate = '{rola} - {restauracja}',
     this.gcalIncludeRole = true,
     this.gcalIncludeShiftName = true,
     this.gcalIncludeRestaurantName = true,
@@ -2799,7 +2799,7 @@ class UserPreferencesModel {
 
     return UserPreferencesModel(
       gcalTitleTemplate:
-          json['gcal_title_template']?.toString() ?? '{rola} — {restauracja}',
+          json['gcal_title_template']?.toString() ?? '{rola} - {restauracja}',
       gcalIncludeRole: json['gcal_include_role'] as bool? ?? true,
       gcalIncludeShiftName: json['gcal_include_shift_name'] as bool? ?? true,
       gcalIncludeRestaurantName:
