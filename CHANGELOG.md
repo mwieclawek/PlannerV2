@@ -4,6 +4,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.3.0] - 2026-12-23
+
+### Dodano (Added)
+- **Personalizacja pracownika i konfiguracja Google Calendar (#27)** (`UserPreferences`, `RecurringAvailability`, migracja `20261223_employee_prefs`, `backend/app/services/preferences_service.py`, `frontend/lib/screens/employee/employee_settings_screen.dart`):
+  - Konfigurowalne wydarzenia Google Calendar z podglądem na żywo, 4 polskimi presetami tytułu (domyślnie `{rola} - {restauracja}`), przełącznikami opisu (w tym lista osób `Na zmianie:` wyłącznie dla opublikowanych zmian), adresem lokalu i własnym przypomnieniem.
+  - 3-trybowy stały szablon dyspozycyjności (Pon-Nd): *Tylko szablon*, *Automatycznie wypełniaj (bez zapisu)* oraz *Automatycznie składaj dyspozycyjność według szablonu* ze spójnym widokiem u pracownika, managera, w przypomnieniach i w solverze (z pierwszeństwem ręcznego zapisu i pomijaniem urlopów `APPROVED`/`PENDING`).
+  - Granularne preferencje powiadomień push i in-app dla wszystkich 7 kategorii (`schedule_published`, `shift_changes`, `giveaways`, `leaves`, `availability_reminders`, `announcements`, `attendance`) wraz z aliasami w liczbie pojedynczej.
+  - Domyślne widoki aplikacji (zakładka startowa, zakres grafiku, tryb widoku całej załogi).
+- **Preferencje indywidualne w silniku CP-SAT** (`backend/app/services/solver.py`, `backend/app/services/scheduler_service.py`, `backend/app/contracts/wfm.py`):
+  - Zgoda `prefer_longer_shifts` (*Zezwalaj na zmiany dłuższe niż X h*): domyślny twardy limit dzienny `<=` najdłuższa pojedyncza zmiana lokalu, a po włączeniu zgody zdjęcie limitu bez premiowania podwójnych zmian ponad podział obsady.
+  - Opcjonalny priorytet ról (`prefer_role_order` + `preferred_role_ids`) zastępujący rotację 50/50 wyłącznie dla pracownika, który go włączy.
+- **Hardening bezpieczeństwa, logowanie e-mailem, eksport grafiku PDF i deadline dyspozycyjności**:
+  - Logowanie wyłącznie adresem e-mail + hasłem (usunięto `X-Tenant-Slug`, automatyczne generowanie `username` w `backend/app/utils/username_utils.py`).
+  - Unieważnianie sesji przez `token_version` przy zmianie/resecie hasła, krótkotrwały bilet eksportu `POST /manager/export-ticket` (`?ticket=`, TTL 60s), flaga `ENABLE_POS_MODULE=false`, wyłączanie `/docs` na produkcji, rate limiting po `X-Real-IP` / `X-Forwarded-For`, hardening `nginx/nginx.conf` (CSP/HSTS/nagłówki bezpieczeństwa w blokach `location`), usunięcie zahardkodowanego backdoora `"mateusz"`, neutralizacja CSV Formula Injection oraz walidacja tenanta w `update_availability`.
+  - Eksport grafiku tygodniowego do PDF (`GET /manager/schedules/export/pdf`, `schedule_pdf_service.py`), spolonizowane raporty PDF obecności/płac/HACCP z czcionkami TrueType UTF-8 PL (`fonts-dejavu-core`, `pdf_fonts.py`), filtrowanie po pracowniku i sortowanie obecności.
+  - Terminy i przypomnienia o składaniu dyspozycyjności (`availability_reminder_service.py`, `AvailabilityReminderLog`, migracja `20261221_hardening_deadline`).
+- **UX dyspozycyjności i powiadomień**:
+  - Wielotygodniowy bufor draftów w `AvailabilityGrid` z podwójnym przyciskiem zapisu (*Zapisz zmiany* vs *Zapisz wszystkie zmiany (do <data>)*), górne powiadomienia `AppToast` oraz ekran `#pwa-splash` / `/splash`.
+- **Testy automatyczne i zasady pracy (`AGENTS.md`)**:
+  - Nowe zestawy edge-case (`test_employee_preferences.py`, `test_employee_preferences_edge_cases.py`, `test_solver_preferences_edge_cases.py`, `test_hardening_and_features.py`, `employee_settings_test.dart`, rozbudowane `availability_grid_test.dart`, `router_splash_test.dart`): **360 passed / 13 skipped** (backend) oraz **52 passed** (frontend).
+  - Dodano `AGENTS.md` z zasadami commitów, dokumentacji przy `push`, changeloga przy tagu oraz utrzymywania działających lokalnych serwerów po każdej zmianie.
+
+### Naprawiono (Fixed)
+- Różnicowy `save_batch`, selektywna publikacja zmian z powiadomieniami wyłącznie dla zmienionych wpisów i logowaniem aktora w `ShiftAuditLog`.
+- Odporność ekranu startowego PWA na zablokowany Firebase/Analytics, wygasły token 401 i powolny start (`router_splash_test.dart`).
+- Zawijanie i przycinanie etykiet w `SegmentedButton` oraz ujednolicenie długich myślników do krótkiego `-` w całym kodzie i UI.
+- Poprawki brzegowe: `session.flush()` przy aktualizacji szablonu `RecurringAvailability`, limit 366 dni i filtrowanie zmian tenanta przy `apply_recurring_template`, spójne wyliczanie `compute_weekly_targets` oraz pomijanie urlopów w payloadzie solvera dla trybu auto-składania, respektowanie `notify_giveaways` przy tworzeniu giełdy i wymiany bezpośredniej, obsługa nieaktualnych ID ról w `_uses_role_priority` oraz natychmiastowa widoczność przycisku **Zapisz** w `EmployeeSettingsScreen`.
+
 ## [v2.2.7] - 2026-12-20
 
 ### Dodano (Added)
