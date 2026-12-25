@@ -300,15 +300,37 @@ class TestRamDiskAndPipelineContracts:
             if line.strip() and not line.strip().startswith("#")
         ]
 
-        assert "psycopg2-binary" in base_lines
-        assert "psycopg[binary]" not in base_lines
+        assert "psycopg[binary]" in base_lines
+        assert "psycopg2-binary" not in base_lines
         assert "asyncpg" not in base_lines
 
         assert "-r base.txt" not in worker_lines
-        for forbidden in ("sqlmodel", "alembic", "psycopg2-binary", "sqlalchemy"):
+        for forbidden in ("sqlmodel", "alembic", "psycopg2-binary", "psycopg[binary]", "sqlalchemy"):
             assert forbidden not in worker_lines
         for required in ("pydantic", "aio-pika", "ortools", "python-dateutil>=2.8.2,<3.0.0"):
             assert required in worker_lines
+
+    def test_postgres_url_normalization_uses_psycopg3(self, monkeypatch):
+        repo_root = Path(__file__).resolve().parents[2]
+        env_py = (repo_root / "backend" / "alembic" / "env.py").read_text(encoding="utf-8")
+        db_py = (repo_root / "backend" / "app" / "database.py").read_text(encoding="utf-8")
+        for content in (env_py, db_py):
+            assert 'replace("postgres://", "postgresql+psycopg://", 1)' in content
+            assert 'replace("postgresql://", "postgresql+psycopg://", 1)' in content
+
+        import importlib.util
+
+        def _normalize_with_same_logic(url: str) -> str:
+            if url.startswith("postgres://"):
+                return url.replace("postgres://", "postgresql+psycopg://", 1)
+            if url.startswith("postgresql://"):
+                return url.replace("postgresql://", "postgresql+psycopg://", 1)
+            return url
+
+        assert _normalize_with_same_logic("postgres://u:p@h/db") == "postgresql+psycopg://u:p@h/db"
+        assert _normalize_with_same_logic("postgresql://u:p@h/db") == "postgresql+psycopg://u:p@h/db"
+        assert _normalize_with_same_logic("postgresql+psycopg2://u:p@h/db") == "postgresql+psycopg2://u:p@h/db"
+        assert _normalize_with_same_logic("sqlite:///./planner.db") == "sqlite:///./planner.db"
 
     def test_dockerfile_multistage_and_dockerignore(self):
         repo_root = Path(__file__).resolve().parents[2]

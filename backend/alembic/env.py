@@ -43,7 +43,9 @@ def get_url():
         config.get_main_option("sqlalchemy.url", "sqlite:///./planner.db")
     )
     if url.startswith("postgres://"):
-        url = url.replace("postgres://", "postgresql://", 1)
+        url = url.replace("postgres://", "postgresql+psycopg://", 1)
+    elif url.startswith("postgresql://"):
+        url = url.replace("postgresql://", "postgresql+psycopg://", 1)
     return url
 
 
