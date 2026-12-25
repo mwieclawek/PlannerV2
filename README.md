@@ -342,7 +342,7 @@ PlannerV2/
 | `USE_ASYNC_WORKER` | Aktywacja asynchronicznego zlecania solvera przez RabbitMQ (`true`/`false`) | Opcjonalna |
 | `USE_ASYNC_ANALYTICS_WORKER` | Osobny kontener `analytics-worker` (`false` domyślnie w Compose/Jenkins; fallback do backendu z cache TTL) | Opcjonalna |
 | `WFM_ANALYTICS_CACHE_TTL_SEC` | TTL cache'u predykcji WFM w sekundach (domyślnie `30`, `0` w testach) | Opcjonalna |
-| `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | Rozmiar puli połączeń PostgreSQL w SQLAlchemy (domyślnie `3` / `4`, DEV `2` / `2`) | Opcjonalna |
+| `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | Rozmiar puli połączeń PostgreSQL w SQLAlchemy (domyślnie `5` / `10`, DEV `5` / `5`; `DB_POOL_TIMEOUT=10`) | Opcjonalna |
 | `RABBITMQ_IMAGE` | Obraz RabbitMQ w Compose (domyślnie `rabbitmq:3-alpine`) | Opcjonalna |
 | `APP_ENV` | Środowisko (`development` / `production`); na `prod`/`production` wyłącza `/docs`, `/redoc`, `/openapi.json` | Zalecana |
 | `ALLOWED_ORIGINS` | Dozwolone originy CORS (rozdzielone przecinkiem) | Zalecana |

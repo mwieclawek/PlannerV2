@@ -129,7 +129,7 @@ Aplikacja będzie dostępna pod: http://localhost (port 80)
 | Zmienna | Domyślna | Opis |
 |---------|----------|------|
 | `DATABASE_URL` | `sqlite:///./planner.db` | URL bazy danych |
-| `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | `3` / `4` | Rozmiar puli połączeń PostgreSQL w SQLAlchemy |
+| `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | `5` / `10` | Rozmiar puli połączeń PostgreSQL w SQLAlchemy (`DB_POOL_TIMEOUT=10`) |
 | `GITHUB_TOKEN` | (brak) | Token GitHub do zgłaszania bugów |
 | `SECRET_KEY` | (wbudowany) | Klucz JWT (zmienić w produkcji!) |
 | `RABBITMQ_DEFAULT_USER` | (wymagana w Docker) | Użytkownik RabbitMQ (bez hardcoded fallbacku) |

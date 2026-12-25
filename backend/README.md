@@ -179,7 +179,7 @@ OR-Tools CP-SAT solver z regułami:
 - `RABBITMQ_DEFAULT_USER`, `RABBITMQ_DEFAULT_PASS` - wymagane w `docker-compose.yml` (bez domyślnych haseł w repozytorium).
 - `USE_ASYNC_ANALYTICS_WORKER` - domyślnie `false` w Compose/Jenkins (analityka WFM działa w backendzie z 30s cache TTL, co oszczędza RAM; unieważnianie w `scheduler.py`).
 - `WFM_ANALYTICS_CACHE_TTL_SEC` - TTL cache'u predykcji WFM w sekundach (domyślnie `30`, `0` w testach).
-- `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_RECYCLE` - limity puli połączeń PostgreSQL w `database.py` (domyślnie `3`, `4`, `300`).
+- `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_TIMEOUT`, `DB_POOL_RECYCLE` - limity puli połączeń PostgreSQL w `database.py` (domyślnie `5`, `10`, `10`, `300`; DEV `5`, `5`).
 - Solver ładuje `ortools`/`pandas` leniwie w `solve_to_dto()` (nie zajmuje RAM w procesie API przy `USE_ASYNC_WORKER=true`), a `PushService` maskuje tokeny FCM w logach i usuwa martwe subskrypcje przy błędach permanentnych (`ThirdPartyAuthError`, `InvalidArgumentError`, `UnregisteredError`, `SenderIdMismatchError`).
 
 ### Employee (`/employee`)
