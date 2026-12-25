@@ -360,7 +360,7 @@ Aplikacja wykorzystuje Jenkins (`Jenkinsfile`) do automatycznych wdrożeń z kon
 - **Testy & build (sekwencyjne)**: `Backend Tests` -> `Frontend Analyze & Tests` -> `Frontend Build (Web)` (brak równoczesnego konkurowania `pytest` i Dart/Flutter VM o pamięć).
 - **DEV (efemeryczny, gałąź `main`)**: Połączona bramka `Prod Readiness` + deploy DEV z pojedynczym buildem obrazów `:dev` (`smoke_check --mode=worker`, `alembic heads == 1`, pełne testy E2E RabbitMQ -> CP-SAT). Parametr `KEEP_DEV_ALIVE` (domyślnie `false`) zatrzymuje kontenery `*-dev` po zakończeniu testów (wolumeny pozostają zachowane).
 - **PROD (tagi `v*`)**: Blue-Green deployment na `postgres:15`, skompresowane backupy `.sql.gz` z 7-dniową retencją oraz automatycznym `docker image prune` + `docker builder prune --filter "until=72h"`.
-- **Monitoring Kolejek RabbitMQ**: Domyślnie uruchamiany jest lekki obraz `rabbitmq:3-alpine` z limitem pamięci i watermarkiem w `/etc/rabbitmq/conf.d/20-memory.conf` (`160MiB` PROD, `128MiB` DEV). Panel Management UI uruchamia parametr `ENABLE_RABBIT_MANAGEMENT=true` (`rabbitmq:3-management-alpine`, port `127.0.0.1:15672` PROD / `15673` DEV przez tunel SSH):
+- **Monitoring Kolejek RabbitMQ**: Domyślnie uruchamiany jest lekki obraz `rabbitmq:3-alpine` z limitem pamięci (`384m` PROD, `320m` DEV) i watermarkiem w `/etc/rabbitmq/conf.d/20-memory.conf` (`256MiB` PROD, `224MiB` DEV; `256MiB` z Management UI). Panel Management UI uruchamia parametr `ENABLE_RABBIT_MANAGEMENT=true` (`rabbitmq:3-management-alpine`, port `127.0.0.1:15672` PROD / `15673` DEV przez tunel SSH):
   ```bash
   ssh -L 15672:localhost:15672 root@<adres-serwera>
   # Otwórz w przeglądarce: http://localhost:15672 (poświadczenia z RABBITMQ_DEFAULT_USER / RABBITMQ_DEFAULT_PASS)
