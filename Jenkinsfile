@@ -304,8 +304,8 @@ pipeline {
                             -e RABBITMQ_URL="amqp://planner:planner_secret@plannerv2-rabbitmq-dev:5672/" \\
                             -e USE_ASYNC_WORKER="true" \\
                             -e USE_ASYNC_ANALYTICS_WORKER="false" \\
-                            -e DB_POOL_SIZE="2" \\
-                            -e DB_MAX_OVERFLOW="2" \\
+                            -e DB_POOL_SIZE="5" \\
+                            -e DB_MAX_OVERFLOW="5" \\
                             -e GITHUB_TOKEN="\${GH_TOKEN}" \\
                             -e JWT_SECRET_KEY="\${JWT_SECRET}" \\
                             -e MANAGER_REGISTRATION_PIN="\${MGR_PIN}" \\
@@ -599,8 +599,8 @@ pipeline {
                             -e RABBITMQ_URL="amqp://planner:planner_secret@plannerv2-rabbitmq:5672/" \\
                             -e USE_ASYNC_WORKER="true" \\
                             -e USE_ASYNC_ANALYTICS_WORKER="false" \\
-                            -e DB_POOL_SIZE="3" \\
-                            -e DB_MAX_OVERFLOW="4" \\
+                            -e DB_POOL_SIZE="5" \\
+                            -e DB_MAX_OVERFLOW="10" \\
                             -e GITHUB_TOKEN="\${GH_TOKEN}" \\
                             -e JWT_SECRET_KEY="\${JWT_SECRET}" \\
                             -e MANAGER_REGISTRATION_PIN="\${MGR_PIN}" \\

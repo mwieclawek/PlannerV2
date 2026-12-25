@@ -421,3 +421,28 @@ class TestRamDiskAndPipelineContracts:
         payload = build_smoke_solver_input()
         with pytest.raises(asyncio.TimeoutError):
             await solver_worker._dispatch_solver_payload_amqp(payload, timeout_sec=0.1)
+
+    def test_sync_db_auth_and_export_handlers_do_not_block_event_loop(self):
+        import inspect
+        from app import auth_utils
+        from app.routers import manager as manager_router
+
+        assert not inspect.iscoroutinefunction(auth_utils.verify_user_token)
+        assert not inspect.iscoroutinefunction(auth_utils.get_current_superadmin)
+        assert not inspect.iscoroutinefunction(manager_router._resolve_export_manager)
+        for fn in (
+            manager_router.export_attendance_pdf,
+            manager_router.export_schedule_pdf,
+            manager_router.export_monthly_payroll_csv,
+            manager_router.export_monthly_payroll_pdf,
+            manager_router.export_haccp_pdf,
+        ):
+            assert not inspect.iscoroutinefunction(fn), f"{fn.__name__} must be sync def"
+
+        repo_root = Path(__file__).resolve().parents[2]
+        jenkinsfile = (repo_root / "Jenkinsfile").read_text(encoding="utf-8")
+        assert 'DB_POOL_SIZE="2"' not in jenkinsfile
+        assert 'DB_MAX_OVERFLOW="2"' not in jenkinsfile
+        assert 'DB_POOL_SIZE="5"' in jenkinsfile
+        assert 'DB_MAX_OVERFLOW="5"' in jenkinsfile
+        assert 'DB_MAX_OVERFLOW="10"' in jenkinsfile

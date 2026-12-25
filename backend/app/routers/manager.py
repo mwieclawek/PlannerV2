@@ -576,7 +576,7 @@ def _query_attendance_records(
 
 
 @router.get("/attendance/export")
-async def export_attendance_pdf(
+def export_attendance_pdf(
     request: Request,
     start_date: date,
     end_date: date,
@@ -588,7 +588,7 @@ async def export_attendance_pdf(
     session: Session = Depends(get_session)
 ):
     """Export attendance list to PDF (Polish UTF-8 fonts, filtering, sorting)."""
-    user = await _resolve_export_manager(request, ticket, session)
+    user = _resolve_export_manager(request, ticket, session)
 
     attendances, status_enum, filter_user, sort_by_norm, sort_dir_norm = _query_attendance_records(
         session=session,
@@ -1243,14 +1243,14 @@ def issue_export_ticket(
     return {"ticket": ticket, "expires_in": 60}
 
 
-async def _resolve_export_manager(
+def _resolve_export_manager(
     request: Request,
     ticket: Optional[str],
     session: Session,
 ) -> User:
     """Resolve manager user from either ?ticket=<export_ticket> or Authorization: Bearer <access_token>."""
     if ticket:
-        user = await verify_user_token(ticket, session, expected_type="export")
+        user = verify_user_token(ticket, session, expected_type="export")
     else:
         auth_header = request.headers.get("Authorization", "")
         if not auth_header.lower().startswith("bearer "):
@@ -1258,7 +1258,7 @@ async def _resolve_export_manager(
         access_token = auth_header.split(" ", 1)[1].strip()
         if not access_token:
             raise HTTPException(status_code=401, detail="Not authenticated")
-        user = await verify_user_token(access_token, session, expected_type="access")
+        user = verify_user_token(access_token, session, expected_type="access")
 
     if user.role_system not in (RoleSystem.MANAGER, RoleSystem.ADMIN):
         raise HTTPException(status_code=403, detail="Not authorized")
@@ -1268,7 +1268,7 @@ async def _resolve_export_manager(
 
 
 @router.get("/schedules/export/pdf")
-async def export_schedule_pdf(
+def export_schedule_pdf(
     request: Request,
     start_date: date,
     end_date: date,
@@ -1277,7 +1277,7 @@ async def export_schedule_pdf(
     session: Session = Depends(get_session),
 ):
     """Export schedule for date range to print-friendly A4 Landscape PDF."""
-    user = await _resolve_export_manager(request, ticket, session)
+    user = _resolve_export_manager(request, ticket, session)
     if start_date > end_date:
         raise HTTPException(status_code=400, detail="start_date must be <= end_date")
     if (end_date - start_date).days > 31:
@@ -1380,14 +1380,14 @@ def get_monthly_payroll(
     return ops.get_monthly_payroll(year, month)
 
 @router.get("/payroll/export/csv")
-async def export_monthly_payroll_csv(
+def export_monthly_payroll_csv(
     request: Request,
     year: int = Query(..., ge=2000, le=2100),
     month: int = Query(..., ge=1, le=12),
     ticket: Optional[str] = Query(None),
     session: Session = Depends(get_session),
 ):
-    user = await _resolve_export_manager(request, ticket, session)
+    user = _resolve_export_manager(request, ticket, session)
     ops = OperationsService(session, user.tenant_id)
     csv_buf = ops.export_monthly_payroll_csv(year, month)
     return StreamingResponse(
@@ -1397,14 +1397,14 @@ async def export_monthly_payroll_csv(
     )
 
 @router.get("/payroll/export/pdf")
-async def export_monthly_payroll_pdf(
+def export_monthly_payroll_pdf(
     request: Request,
     year: int = Query(..., ge=2000, le=2100),
     month: int = Query(..., ge=1, le=12),
     ticket: Optional[str] = Query(None),
     session: Session = Depends(get_session),
 ):
-    user = await _resolve_export_manager(request, ticket, session)
+    user = _resolve_export_manager(request, ticket, session)
     ops = OperationsService(session, user.tenant_id)
     pdf_buf = ops.export_monthly_payroll_pdf(year, month)
     return StreamingResponse(
@@ -1502,14 +1502,14 @@ def create_manager_haccp_log(
     return ops.create_haccp_log(current_user, data)
 
 @router.get("/haccp/export/pdf")
-async def export_haccp_pdf(
+def export_haccp_pdf(
     request: Request,
     start_date: date,
     end_date: date,
     ticket: Optional[str] = Query(None),
     session: Session = Depends(get_session),
 ):
-    user = await _resolve_export_manager(request, ticket, session)
+    user = _resolve_export_manager(request, ticket, session)
     ops = OperationsService(session, user.tenant_id)
     pdf_buf = ops.export_haccp_pdf(start_date, end_date)
     return StreamingResponse(

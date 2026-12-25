@@ -21,8 +21,9 @@ sql_echo = os.getenv("SQL_ECHO", "false").lower() in ("true", "1", "yes")
 engine_kwargs = {"echo": sql_echo, "connect_args": connect_args}
 if "sqlite" not in DATABASE_URL:
     engine_kwargs.update(
-        pool_size=int(os.getenv("DB_POOL_SIZE", "3")),
-        max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "4")),
+        pool_size=int(os.getenv("DB_POOL_SIZE", "5")),
+        max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "10")),
+        pool_timeout=int(os.getenv("DB_POOL_TIMEOUT", "10")),
         pool_recycle=int(os.getenv("DB_POOL_RECYCLE", "300")),
         pool_pre_ping=True,
     )

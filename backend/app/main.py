@@ -85,10 +85,13 @@ async def _auto_availability_reminders_loop():
     from .database import engine
     from .services.availability_reminder_service import run_auto_availability_reminders_once
 
+    def _run_once():
+        with Session(engine) as session:
+            run_auto_availability_reminders_once(session)
+
     while True:
         try:
-            with Session(engine) as session:
-                run_auto_availability_reminders_once(session)
+            await asyncio.to_thread(_run_once)
         except Exception:
             logger.exception("Error while running automatic availability reminders")
         await asyncio.sleep(900)

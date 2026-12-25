@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+import asyncio
 import os
 import jwt
 from jwt.exceptions import PyJWTError
@@ -105,7 +106,7 @@ def decode_token(token: str, expected_type: str) -> dict:
 
 # ── User resolution ────────────────────────────────────────────────────────────
 
-async def verify_user_token(token: str, session: Session, expected_type: str = "access") -> User:
+def verify_user_token(token: str, session: Session, expected_type: str = "access") -> User:
     payload = decode_token(token, expected_type=expected_type)
     username: str = payload.get("sub")
     tenant_id: Optional[str] = payload.get("tenant_id")
@@ -153,14 +154,16 @@ async def get_current_user(
     token: str = Depends(oauth2_scheme),
     session: Session = Depends(get_session),
 ) -> User:
-    user = await verify_user_token(token, session)
+    # Run synchronous SQLAlchemy token verification in a worker thread so a
+    # saturated DB pool can never block the asyncio event loop and deadlock.
+    user = await asyncio.to_thread(verify_user_token, token, session)
     if user and user.tenant_id:
         from .tenant_context import set_current_tenant_id
         set_current_tenant_id(user.tenant_id)
     return user
 
 
-async def get_current_superadmin(
+def get_current_superadmin(
     current_user: User = Depends(get_current_user),
 ) -> User:
     """Dependency for global (cross-tenant) system-owner endpoints."""
