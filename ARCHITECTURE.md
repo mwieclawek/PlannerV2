@@ -144,7 +144,7 @@ Monolityczne pliki modeli i schematów zostały rozdzielone na pakiety domenowe 
 
 ### 3.2 Modularne Zależności Python (`backend/requirements/`)
 Zależności podzielono na 3 wyspecjalizowane pliki, co odchudza obrazy kontenerów Docker:
-- `backend/requirements/base.txt` - rdzeń API: SQLModel, SQLAlchemy, Pydantic, Alembic, `psycopg2-binary` (usunięto zbędne `psycopg[binary]` i `asyncpg`), `aio-pika`, `python-dateutil>=2.8.2,<3.0.0`, `python-dotenv`, `tzdata`.
+- `backend/requirements/base.txt` - rdzeń API: SQLModel, SQLAlchemy, Pydantic, Alembic, `psycopg[binary]` (kompatybilne z domyślnym driverem SQLAlchemy 2.1+; usunięto zbędne `psycopg2-binary` i `asyncpg`), `aio-pika`, `python-dateutil>=2.8.2,<3.0.0`, `python-dotenv`, `tzdata`.
 - `backend/requirements/api.txt` - `-r base.txt` + FastAPI, Uvicorn, `httpx`, `ortools` (dla `sync_fallback`), integracje Google Calendar OAuth, Firebase Admin SDK (Push), ReportLab (eksport PDF) -> instalowane w multi-stage `backend/Dockerfile` (kompilacja w `builder` z `gcc`, czysty runtime bez `gcc` kopiujący `/opt/venv`; `MALLOC_ARENA_MAX=2` + `backend/.dockerignore`).
 - `backend/requirements/worker.txt` - niezależna lista pure-compute bez `-r base.txt` (brak SQLModel, Alembica i sterowników bazy): `pydantic`, `python-dotenv`, `tzdata`, `python-dateutil>=2.8.2,<3.0.0`, `aio-pika`, `ortools` -> instalowane w lekkim obrazie `backend/Dockerfile.solver` (`MALLOC_ARENA_MAX=2`).
 - `backend/requirements.txt` - agregator (`-r requirements/api.txt` oraz `-r requirements/worker.txt`) dla lokalnego środowiska developerskiego i CI.

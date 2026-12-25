@@ -52,7 +52,7 @@ backend/
 ├── tests/                      # Zestaw testów automatycznych (373 passed, 13 skipped POS przy ENABLE_POS_MODULE=false)
 ├── seed_test_data.py           # Generator danych testowych
 ├── reset_db_alembic.py         # Reset bazy + migracje
-├── requirements/               # Modularne zależności (base.txt: psycopg2-binary, api.txt, odchudzony worker.txt bez stacku DB)
+├── requirements/               # Modularne zależności (base.txt: psycopg[binary], api.txt, odchudzony worker.txt bez stacku DB)
 ├── requirements.txt            # Agregator zależności dla środowiska dev/CI
 ├── alembic.ini
 ├── .dockerignore               # Wyklucza tests/, logs/, *.db, __pycache__/, .pytest_cache/ z kontekstu builda
