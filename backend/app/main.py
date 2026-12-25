@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 import asyncio
+import ipaddress
 import logging
 from logging.handlers import RotatingFileHandler
 import os
@@ -44,15 +45,35 @@ configure_noise_levels()
 logger = logging.getLogger(__name__)
 
 # ── Rate Limiter ───────────────────────────────────────────────────────────────
+def _is_private_or_loopback(ip_str: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(ip_str)
+        return ip.is_private or ip.is_loopback or ip.is_link_local
+    except ValueError:
+        return True
+
+
 def get_client_ip(request: Request) -> str:
-    real_ip = request.headers.get("X-Real-IP")
-    if real_ip and real_ip.strip():
-        return real_ip.strip()
-    forwarded_for = request.headers.get("X-Forwarded-For")
-    if forwarded_for and forwarded_for.strip():
-        first_ip = forwarded_for.split(",", 1)[0].strip()
-        if first_ip:
-            return first_ip
+    real_ip = (request.headers.get("X-Real-IP") or "").strip()
+    if real_ip and not _is_private_or_loopback(real_ip):
+        return real_ip
+
+    forwarded_for = (request.headers.get("X-Forwarded-For") or "").strip()
+    first_forwarded = ""
+    if forwarded_for:
+        for raw_ip in forwarded_for.split(","):
+            candidate = raw_ip.strip()
+            if not candidate:
+                continue
+            if not first_forwarded:
+                first_forwarded = candidate
+            if not _is_private_or_loopback(candidate):
+                return candidate
+
+    if real_ip:
+        return real_ip
+    if first_forwarded:
+        return first_forwarded
     return request.client.host if request.client else "127.0.0.1"
 
 

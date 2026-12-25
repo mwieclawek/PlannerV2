@@ -3,6 +3,7 @@ version: '3.8'
 services:
   db:
     image: postgres:15
+    command: postgres -c shared_buffers=64MB -c work_mem=4MB -c max_connections=50
     restart: unless-stopped
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -10,6 +11,10 @@ services:
       - POSTGRES_USER=${POSTGRES_USER}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - POSTGRES_DB=${POSTGRES_DB}
+    deploy:
+      resources:
+        limits:
+          memory: 256M
     networks:
       - plannerv2-network
 
@@ -23,6 +28,10 @@ services:
       - RABBITMQ_DEFAULT_PASS=${RABBITMQ_DEFAULT_PASS:?RABBITMQ_DEFAULT_PASS is required}
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
+    deploy:
+      resources:
+        limits:
+          memory: 192M
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
@@ -47,12 +56,19 @@ services:
       - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
       - RABBITMQ_URL=${RABBITMQ_URL:-amqp://${RABBITMQ_DEFAULT_USER:?RABBITMQ_DEFAULT_USER is required}:${RABBITMQ_DEFAULT_PASS:?RABBITMQ_DEFAULT_PASS is required}@rabbitmq:5672/}
       - USE_ASYNC_WORKER=${USE_ASYNC_WORKER:-true}
+      - USE_ASYNC_ANALYTICS_WORKER=${USE_ASYNC_ANALYTICS_WORKER:-false}
+      - DB_POOL_SIZE=${DB_POOL_SIZE:-3}
+      - DB_MAX_OVERFLOW=${DB_MAX_OVERFLOW:-4}
       - GITHUB_TOKEN=${GITHUB_TOKEN:-}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-}
       - MANAGER_REGISTRATION_PIN=${MANAGER_REGISTRATION_PIN:-}
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:-}
       - GOOGLE_APPLICATION_CREDENTIALS=${GOOGLE_APPLICATION_CREDENTIALS:-/app/firebase-admin-key.json}
       - FIREBASE_CREDENTIALS_JSON=${FIREBASE_CREDENTIALS_JSON:-}
+    deploy:
+      resources:
+        limits:
+          memory: 384M
     networks:
       - plannerv2-network
 
@@ -79,6 +95,7 @@ services:
 
   analytics-worker:
     build: ./backend
+    profiles: ["scaled-workers"]
     command: python -m app.workers.wfm_analytics_worker
     restart: unless-stopped
     depends_on:
@@ -96,6 +113,10 @@ services:
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-}
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:-}
       - PYTHONPATH=/app/backend:/app
+    deploy:
+      resources:
+        limits:
+          memory: 256M
     networks:
       - plannerv2-network
 

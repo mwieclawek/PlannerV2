@@ -1293,6 +1293,7 @@ def solve_to_dto(payload_input: Union[SolverInputDTO, Dict[str, Any], str]) -> S
                 + shift_durations.get(item["shift_def_id"], 0.0)
             )
 
+        seen_over_target: set[tuple[str, str]] = set()
         for item in generated_items:
             av_st = avail_map.get((item["user_id"], item["date"], item["shift_def_id"]), "UNKNOWN")
             decisions.append(
@@ -1319,6 +1320,10 @@ def solve_to_dto(payload_input: Union[SolverInputDTO, Dict[str, Any], str]) -> S
                 mtd_h_ym, target_h = _resolve_employee_month_context(emp_obj, ym_item, primary_ym, wt_item)
                 total_month_hours_ym = mtd_h_ym + assigned_hours_by_user_month.get((emp_obj.id, ym_item), 0.0)
                 if target_h > 0 and total_month_hours_ym > target_h + 1e-6:
+                    ot_key = (str(emp_obj.id), ym_item)
+                    if ot_key in seen_over_target:
+                        continue
+                    seen_over_target.add(ot_key)
                     over_h = round(total_month_hours_ym - target_h, 1)
                     warn_msg = (
                         f"Obsadzono: {emp_obj.full_name} (UWAGA: przekroczono cel miesięczny o +{over_h:.1f}h; "

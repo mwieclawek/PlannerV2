@@ -16,7 +16,15 @@ if "sqlite" in DATABASE_URL:
     connect_args["check_same_thread"] = False
 
 sql_echo = os.getenv("SQL_ECHO", "false").lower() in ("true", "1", "yes")
-engine = create_engine(DATABASE_URL, echo=sql_echo, connect_args=connect_args)
+engine_kwargs = {"echo": sql_echo, "connect_args": connect_args}
+if "sqlite" not in DATABASE_URL:
+    engine_kwargs.update(
+        pool_size=int(os.getenv("DB_POOL_SIZE", "3")),
+        max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "4")),
+        pool_recycle=int(os.getenv("DB_POOL_RECYCLE", "300")),
+        pool_pre_ping=True,
+    )
+engine = create_engine(DATABASE_URL, **engine_kwargs)
 
 def init_db():
     SQLModel.metadata.create_all(engine)

@@ -31,6 +31,7 @@ COPY alembic/ alembic/
 # Set PYTHONPATH so python can find both 'backend.app' and 'app' packages and disable stdout buffering
 ENV PYTHONPATH=/app/backend:/app
 ENV PYTHONUNBUFFERED=1
+ENV MALLOC_ARENA_MAX=2
 
 # Expose port
 EXPOSE 8000

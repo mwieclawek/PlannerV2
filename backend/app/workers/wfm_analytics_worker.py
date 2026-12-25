@@ -9,10 +9,15 @@ WFM Analytics & Prediction Worker (`python -m app.workers.wfm_analytics_worker`)
 """
 import asyncio
 from calendar import monthrange
+import copy
 from datetime import date, datetime, time, timedelta
 import json
 import logging
-from typing import Any, Dict, List, Optional
+import os
+import sys
+import threading
+import time as time_mod
+from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID, uuid4
 
 from sqlmodel import Session, select
@@ -60,6 +65,46 @@ logger = logging.getLogger(__name__)
 
 # Durable RabbitMQ AMQP queue for WFM Analytics & Prediction tasks
 ANALYTICS_TASKS_QUEUE = "wfm.analytics.tasks"
+
+_WFM_ANALYTICS_CACHE_MAX_ENTRIES = 64
+_WFM_ANALYTICS_CACHE_LOCK = threading.Lock()
+_WFM_ANALYTICS_CACHE: Dict[Tuple[Optional[int], str, str, Optional[str]], Tuple[float, Dict[str, Any]]] = {}
+
+
+def use_async_analytics_worker() -> bool:
+    """
+    Allow disabling the dedicated RabbitMQ `analytics-worker` container on low-RAM hosts
+    via `USE_ASYNC_ANALYTICS_WORKER=false` while keeping `solver-worker` asynchronous.
+    """
+    raw = os.getenv("USE_ASYNC_ANALYTICS_WORKER", "").strip().lower()
+    if raw in ("true", "1", "yes"):
+        return True
+    if raw in ("false", "0", "no"):
+        return False
+    return use_async_worker()
+
+
+def _get_analytics_cache_ttl_sec() -> float:
+    raw = os.getenv("WFM_ANALYTICS_CACHE_TTL_SEC", "").strip()
+    if raw:
+        try:
+            return max(0.0, float(raw))
+        except ValueError:
+            pass
+    if os.getenv("TESTING", "").strip().lower() == "true" or "pytest" in sys.modules:
+        return 0.0
+    return 30.0
+
+
+def invalidate_wfm_analytics_cache(tenant_id: Optional[int] = None) -> None:
+    """Clear cached WFM analytics reports globally or for a single tenant."""
+    with _WFM_ANALYTICS_CACHE_LOCK:
+        if tenant_id is None:
+            _WFM_ANALYTICS_CACHE.clear()
+            return
+        keys_to_drop = [key for key in _WFM_ANALYTICS_CACHE if key[0] == tenant_id]
+        for key in keys_to_drop:
+            _WFM_ANALYTICS_CACHE.pop(key, None)
 
 
 def _json_default(obj: Any) -> Any:
@@ -551,6 +596,7 @@ async def run_analytics_worker_consumer(stop_event: Optional[asyncio.Event] = No
                                     data = json.loads(message.body.decode("utf-8"))
                                     job_id = data.get("job_id") or job_id
                                     data["job_id"] = job_id
+                                    set_current_tenant_id(data.get("tenant_id"))
                                     logger.info(
                                         f"[WFM ANALYTICS WORKER] Podjęto zadanie analityczne job_id={job_id} "
                                         f"(task={data.get('task')}) [tenant:{data.get('tenant_id')}]."
@@ -574,6 +620,8 @@ async def run_analytics_worker_consumer(stop_event: Optional[asyncio.Event] = No
                                         exc_info=True,
                                     )
                                     result = {"job_id": job_id, "status": "error", "detail": str(exc)}
+                                finally:
+                                    set_current_tenant_id(None)
 
                                 if message.reply_to:
                                     await channel.default_exchange.publish(
@@ -666,15 +714,46 @@ def run_wfm_analytics_job(
     or execute synchronously in-process when USE_ASYNC_WORKER=false.
     """
     week_end = end_date or (start_date + timedelta(days=6))
-    if not use_async_worker():
-        return execute_wfm_analytics_sync(
-            start_date=start_date,
-            end_date=week_end,
-            tenant_id=tenant_id,
-            draft_entries=draft_entries,
-            reference_date=reference_date,
-            session=session,
-            executed_via="sync_fallback",
+    ttl_sec = _get_analytics_cache_ttl_sec()
+    cache_key: Optional[Tuple[Optional[int], str, str, Optional[str]]] = None
+    if draft_entries is None and ttl_sec > 0:
+        cache_key = (
+            tenant_id,
+            start_date.isoformat(),
+            week_end.isoformat(),
+            reference_date.isoformat() if reference_date else None,
+        )
+        now_ts = time_mod.monotonic()
+        with _WFM_ANALYTICS_CACHE_LOCK:
+            cached = _WFM_ANALYTICS_CACHE.get(cache_key)
+            if cached is not None and cached[0] > now_ts:
+                return copy.deepcopy(cached[1])
+
+    def _store_cache(result: Dict[str, Any]) -> Dict[str, Any]:
+        if cache_key is not None and ttl_sec > 0 and isinstance(result, dict):
+            now_inner = time_mod.monotonic()
+            with _WFM_ANALYTICS_CACHE_LOCK:
+                if len(_WFM_ANALYTICS_CACHE) >= _WFM_ANALYTICS_CACHE_MAX_ENTRIES:
+                    expired_keys = [k for k, (exp, _) in _WFM_ANALYTICS_CACHE.items() if exp <= now_inner]
+                    for k in expired_keys:
+                        _WFM_ANALYTICS_CACHE.pop(k, None)
+                    if len(_WFM_ANALYTICS_CACHE) >= _WFM_ANALYTICS_CACHE_MAX_ENTRIES:
+                        oldest_key = min(_WFM_ANALYTICS_CACHE, key=lambda k: _WFM_ANALYTICS_CACHE[k][0])
+                        _WFM_ANALYTICS_CACHE.pop(oldest_key, None)
+                _WFM_ANALYTICS_CACHE[cache_key] = (now_inner + ttl_sec, copy.deepcopy(result))
+        return result
+
+    if not use_async_analytics_worker():
+        return _store_cache(
+            execute_wfm_analytics_sync(
+                start_date=start_date,
+                end_date=week_end,
+                tenant_id=tenant_id,
+                draft_entries=draft_entries,
+                reference_date=reference_date,
+                session=session,
+                executed_via="sync_fallback",
+            )
         )
 
     job_id = str(uuid4())
@@ -693,21 +772,23 @@ def run_wfm_analytics_job(
         parsed = _run_coro_sync(_dispatch_analytics_task_amqp(payload, timeout_sec=timeout_sec))
         if isinstance(parsed, dict) and parsed.get("status") != "error":
             parsed["executed_via"] = "async_worker"
-            return parsed
+            return _store_cache(parsed)
     except Exception as exc:
         logger.warning(
             f"[WFM ANALYTICS WORKER] Brak połączenia z RabbitMQ/analytics-worker ({exc}), przejście na fallback synchroniczny."
         )
 
-    return execute_wfm_analytics_sync(
-        start_date=start_date,
-        end_date=week_end,
-        tenant_id=tenant_id,
-        draft_entries=draft_entries,
-        reference_date=reference_date,
-        session=session,
-        executed_via="sync_fallback",
-        job_id=job_id,
+    return _store_cache(
+        execute_wfm_analytics_sync(
+            start_date=start_date,
+            end_date=week_end,
+            tenant_id=tenant_id,
+            draft_entries=draft_entries,
+            reference_date=reference_date,
+            session=session,
+            executed_via="sync_fallback",
+            job_id=job_id,
+        )
     )
 
 
@@ -723,7 +804,7 @@ if __name__ == "__main__":
     import os
 
     os.makedirs(LOG_DIR, exist_ok=True)
-    _log_format = "%(asctime)s [%(levelname)s] [tenant:%(tenant_id)s] %(name)s: %(message)s"
+    _log_format = "%(asctime)s [%(levelname)s] [%(tenant_str)s] %(name)s: %(message)s"
     _formatter = logging.Formatter(_log_format)
 
     _stream_handler = logging.StreamHandler()

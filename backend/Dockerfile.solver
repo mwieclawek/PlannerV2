@@ -20,6 +20,7 @@ COPY app/workers/smoke_check.py backend/app/workers/smoke_check.py
 
 ENV PYTHONPATH=/app/backend:/app
 ENV PYTHONUNBUFFERED=1
+ENV MALLOC_ARENA_MAX=2
 ENV USE_ASYNC_WORKER=true
 
 CMD ["python", "-m", "app.workers.solver_worker"]

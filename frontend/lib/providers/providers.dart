@@ -127,6 +127,7 @@ class AuthNotifier extends StateNotifier<AsyncValue<User?>> {
     this._pushService, {
     InitialAuthState? initialAuth,
   }) : super(_computeInitialState(initialAuth)) {
+    _api.onSessionExpired = _handleSessionExpired;
     if (initialAuth == null) {
       _checkAuth();
     } else if (initialAuth.hasToken && initialAuth.cachedUser != null) {
@@ -134,6 +135,20 @@ class AuthNotifier extends StateNotifier<AsyncValue<User?>> {
     } else if (initialAuth.hasToken && initialAuth.cachedUser == null) {
       _checkAuth();
     }
+  }
+
+  void _handleSessionExpired() {
+    if (mounted && state.valueOrNull != null) {
+      state = const AsyncValue.data(null);
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_api.onSessionExpired == _handleSessionExpired) {
+      _api.onSessionExpired = null;
+    }
+    super.dispose();
   }
 
   static AsyncValue<User?> _computeInitialState(InitialAuthState? initialAuth) {

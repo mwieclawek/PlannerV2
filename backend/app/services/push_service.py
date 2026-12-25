@@ -140,6 +140,71 @@ def _remove_stale_tokens(stale_tokens: List[str], session: Optional[Session] = N
         logger.error(f"Failed to remove stale FCM tokens: {cleanup_err}")
 
 
+def _mask_fcm_token(token: str) -> str:
+    if len(token) > 20:
+        return f"{token[:10]}...{token[-6:]}"
+    return "***"
+
+
+def _is_permanent_fcm_token_error(exc: Optional[Exception]) -> bool:
+    if exc is None:
+        return False
+
+    permanent_types = []
+    for mod in (messaging,):
+        for name in (
+            "UnregisteredError",
+            "ThirdPartyAuthError",
+            "SenderIdMismatchError",
+            "InvalidArgumentError",
+        ):
+            cls = getattr(mod, name, None)
+            if isinstance(cls, type):
+                permanent_types.append(cls)
+    try:
+        from firebase_admin import exceptions as fb_exceptions
+        for name in ("InvalidArgumentError", "NotFoundError"):
+            cls = getattr(fb_exceptions, name, None)
+            if isinstance(cls, type):
+                permanent_types.append(cls)
+    except Exception:
+        pass
+
+    if permanent_types and isinstance(exc, tuple(permanent_types)):
+        return True
+
+    exc_code = str(getattr(exc, "code", "") or "").upper()
+    if exc_code in (
+        "UNREGISTERED",
+        "NOT_FOUND",
+        "INVALID_ARGUMENT",
+        "THIRD_PARTY_AUTH_ERROR",
+        "SENDER_ID_MISMATCH",
+    ):
+        return True
+
+    exc_type_name = type(exc).__name__
+    if any(
+        marker in exc_type_name
+        for marker in ("Unregistered", "ThirdPartyAuth", "SenderIdMismatch", "InvalidArgument")
+    ):
+        return True
+
+    exc_msg = str(exc).lower()
+    if any(
+        needle in exc_msg
+        for needle in (
+            "permission denied by the third party webpush service",
+            "invalid argument",
+            "requested entity was not found",
+            "not a valid fcm registration token",
+        )
+    ):
+        return True
+
+    return False
+
+
 def send_push_to_tokens(
     tokens: List[str],
     title: str,
@@ -211,13 +276,10 @@ def send_push_to_tokens(
             for idx, resp in enumerate(responses):
                 if not resp.success:
                     exc = resp.exception
-                    logger.warning(f"[PUSH WARNING] Błąd dostarczenia do tokenu {tokens[idx]}{u_ctx}: {exc}")
-                    exc_code = getattr(exc, "code", None)
-                    if (
-                        isinstance(exc, messaging.UnregisteredError)
-                        or exc_code in ("UNREGISTERED", "NOT_FOUND")
-                        or "Unregistered" in type(exc).__name__
-                    ):
+                    logger.warning(
+                        f"[PUSH WARNING] Błąd dostarczenia do tokenu {_mask_fcm_token(tokens[idx])}{u_ctx}: {exc}"
+                    )
+                    if _is_permanent_fcm_token_error(exc):
                         stale_tokens.append(tokens[idx])
             if stale_tokens:
                 _remove_stale_tokens(stale_tokens, session=session)

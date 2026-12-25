@@ -400,7 +400,15 @@ def test_nginx_hardening_directives():
     assert 'add_header X-Content-Type-Options "nosniff" always;' in conf
     assert 'add_header X-Frame-Options "DENY" always;' in conf
     assert 'add_header Referrer-Policy "strict-origin-when-cross-origin" always;' in conf
-    for loc in ("location /auth {", "location /api/auth/ {", "location = /api/bug-report {",
+    assert "limit_req_zone $binary_remote_addr zone=auth_refresh_limit:10m rate=30r/m;" in conf
+    assert "set_real_ip_from 172.16.0.0/12;" in conf
+    assert "real_ip_header X-Real-IP;" in conf
+    for loc in ("location = /auth/token {", "location = /auth/register {",
+                "location /api/auth/ {", "location = /api/bug-report {",
                 "location = /bug-report {"):
         block = conf[conf.index(loc):]
         assert "limit_req zone=auth_limit" in block[:block.index("proxy_pass")], loc
+    refresh_block = conf[conf.index("location = /auth/refresh {"):]
+    assert "limit_req zone=auth_refresh_limit" in refresh_block[:refresh_block.index("proxy_pass")]
+    auth_me_block = conf[conf.index("location /auth {"):]
+    assert "limit_req" not in auth_me_block[:auth_me_block.index("proxy_pass")]

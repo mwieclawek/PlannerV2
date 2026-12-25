@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/models.dart';
 import '../services/api_service.dart';
+import '../utils/api_error_handler.dart';
 import 'providers.dart';
 
 final notificationsProvider = StateNotifierProvider<
@@ -65,6 +67,14 @@ class NotificationsNotifier
       final notifs = await _apiService.getNotifications();
       state = AsyncValue.data(notifs);
     } catch (e, st) {
+      final isUnauthorized =
+          (e is DioException && e.response?.statusCode == 401) ||
+          (e is FriendlyDioException && e.response?.statusCode == 401);
+      if (isUnauthorized) {
+        _stopPolling();
+        state = const AsyncValue.data([]);
+        return;
+      }
       if (state.value == null) {
         state = AsyncValue.error(e, st);
       }

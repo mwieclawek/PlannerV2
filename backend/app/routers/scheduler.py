@@ -12,6 +12,7 @@ from ..workers.solver_worker import run_solver_job
 from ..workers.wfm_analytics_worker import (
     run_wfm_analytics_job,
     execute_labor_cost_simulation_sync,
+    invalidate_wfm_analytics_cache,
 )
 from ..schemas import (
     GenerateRequest, BatchSaveRequest, 
@@ -101,6 +102,7 @@ def save_batch_schedule(
     current_user: User = Depends(get_manager_user)
 ):
     count = service.save_batch(batch, background_tasks, changed_by_user_id=current_user.id)
+    invalidate_wfm_analytics_cache(service.tenant_id)
     return {"status": "saved", "count": count}
 
 @router.get("/list", response_model=List[ScheduleResponse])
@@ -121,6 +123,7 @@ def publish_schedule(
     current_user: User = Depends(get_manager_user)
 ):
     count = service.publish_schedule(start_date, end_date, background_tasks, changed_by_user_id=current_user.id)
+    invalidate_wfm_analytics_cache(service.tenant_id)
     return {"status": "published", "count": count}
 
 @router.post("/assignment")
@@ -130,7 +133,9 @@ def manual_assign(
     service: SchedulerService = Depends(get_scheduler_service),
     current_user: User = Depends(get_manager_user)
 ):
-    return service.assign(assign, background_tasks, changed_by_user_id=current_user.id)
+    res = service.assign(assign, background_tasks, changed_by_user_id=current_user.id)
+    invalidate_wfm_analytics_cache(service.tenant_id)
+    return res
 
 @router.delete("/assignment/{schedule_id}")
 def remove_assignment(
@@ -143,4 +148,6 @@ def remove_assignment(
         sched_uuid = UUID(schedule_id)
     except ValueError:
         return {"status": "not_found"}
-    return service.remove_assignment(sched_uuid, background_tasks, changed_by_user_id=current_user.id)
+    res = service.remove_assignment(sched_uuid, background_tasks, changed_by_user_id=current_user.id)
+    invalidate_wfm_analytics_cache(service.tenant_id)
+    return res

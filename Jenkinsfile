@@ -197,9 +197,13 @@ pipeline {
                         sh """
                             docker create --name plannerv2-backend-dev-new --network plannerv2-network \\
                             -v plannerv2_logs_dev:/app/logs \\
+                            -e APP_ENV="development" \\
                             -e DATABASE_URL="postgresql://planner_user:planner_password@plannerv2-db-dev:5432/planner_db" \\
                             -e RABBITMQ_URL="amqp://planner:planner_secret@plannerv2-rabbitmq-dev:5672/" \\
                             -e USE_ASYNC_WORKER="true" \\
+                            -e USE_ASYNC_ANALYTICS_WORKER="false" \\
+                            -e DB_POOL_SIZE="2" \\
+                            -e DB_MAX_OVERFLOW="2" \\
                             -e GITHUB_TOKEN="\${GH_TOKEN}" \\
                             -e JWT_SECRET_KEY="\${JWT_SECRET}" \\
                             -e MANAGER_REGISTRATION_PIN="\${MGR_PIN}" \\
@@ -208,6 +212,7 @@ pipeline {
                             -e ENCRYPTION_KEY="\${ENCRYPTION_KEY}" \\
                             -e ALLOWED_ORIGINS="http://46.225.49.0:8091" \\
                             -e GOOGLE_APPLICATION_CREDENTIALS="/app/firebase-admin-key.json" \\
+                            --memory="256m" \\
                             --restart unless-stopped plannerv2-backend:dev
 
                             docker cp "\${FIREBASE_KEY}" plannerv2-backend-dev-new:/app/firebase-admin-key.json
@@ -221,18 +226,8 @@ pipeline {
                             -e RABBITMQ_URL="amqp://planner:planner_secret@plannerv2-rabbitmq-dev:5672/" \\
                             -e USE_ASYNC_WORKER="true" \\
                             -e PYTHONPATH="/app/backend:/app" \\
-                            --cpus="1.0" --memory="1g" \\
+                            --cpus="0.5" --memory="384m" \\
                             --restart unless-stopped plannerv2-solver-worker:dev python -m app.workers.solver_worker
-
-                            docker run -d --name plannerv2-analytics-worker-dev --network plannerv2-network \\
-                            -v plannerv2_logs_dev:/app/logs \\
-                            -e DATABASE_URL="postgresql://planner_user:planner_password@plannerv2-db-dev:5432/planner_db" \\
-                            -e RABBITMQ_URL="amqp://planner:planner_secret@plannerv2-rabbitmq-dev:5672/" \\
-                            -e USE_ASYNC_WORKER="true" \\
-                            -e JWT_SECRET_KEY="\${JWT_SECRET}" \\
-                            -e ENCRYPTION_KEY="\${ENCRYPTION_KEY}" \\
-                            -e PYTHONPATH="/app/backend:/app" \\
-                            --restart unless-stopped plannerv2-backend:dev python -m app.workers.wfm_analytics_worker
                         """
                     }
                     sh 'sleep 10'
@@ -336,14 +331,13 @@ pipeline {
                         docker exec plannerv2-nginx-dev curl -sf http://localhost/health | grep -q '"status":"ok"'
                         docker exec plannerv2-nginx-dev curl -sf http://localhost/firebase-messaging-sw.js | grep -q 'firebase'
                         [ "$(docker inspect -f '{{.State.Running}}' plannerv2-solver-worker-dev 2>/dev/null)" = "true" ]
-                        [ "$(docker inspect -f '{{.State.Running}}' plannerv2-analytics-worker-dev 2>/dev/null)" = "true" ]
                         docker exec plannerv2-solver-worker-dev python -m app.workers.smoke_check --mode=worker
                         docker exec plannerv2-backend-dev python -m app.workers.smoke_check --mode=backend-e2e
                         echo "✅ Smoke Tests DEV zakończone sukcesem!"
                     '''
 
                     echo "🧹 Czyszczenie nieużywanych obrazów Docker..."
-                    sh 'docker image prune -f || true'
+                    sh 'docker image prune -f || true; docker builder prune -f --filter "until=72h" || true'
                     
                     echo "✅ DEV gotowy na porcie 8091"
                         }
@@ -500,9 +494,13 @@ pipeline {
                         sh """
                             docker create --name plannerv2-backend-new --network plannerv2-network \\
                             -v plannerv2_logs:/app/logs \\
+                            -e APP_ENV="production" \\
                             -e DATABASE_URL="postgresql://planner_user:planner_password@plannerv2-db:5432/planner_db" \\
                             -e RABBITMQ_URL="amqp://planner:planner_secret@plannerv2-rabbitmq:5672/" \\
                             -e USE_ASYNC_WORKER="true" \\
+                            -e USE_ASYNC_ANALYTICS_WORKER="false" \\
+                            -e DB_POOL_SIZE="3" \\
+                            -e DB_MAX_OVERFLOW="4" \\
                             -e GITHUB_TOKEN="\${GH_TOKEN}" \\
                             -e JWT_SECRET_KEY="\${JWT_SECRET}" \\
                             -e MANAGER_REGISTRATION_PIN="\${MGR_PIN}" \\
@@ -511,6 +509,7 @@ pipeline {
                             -e ENCRYPTION_KEY="\${ENCRYPTION_KEY}" \\
                             -e ALLOWED_ORIGINS="https://restoplan.pl,http://46.225.49.0" \\
                             -e GOOGLE_APPLICATION_CREDENTIALS="/app/firebase-admin-key.json" \\
+                            --memory="384m" \\
                             --restart unless-stopped plannerv2-backend:latest
 
                             docker cp "\${FIREBASE_KEY}" plannerv2-backend-new:/app/firebase-admin-key.json
@@ -524,18 +523,8 @@ pipeline {
                             -e RABBITMQ_URL="amqp://planner:planner_secret@plannerv2-rabbitmq:5672/" \\
                             -e USE_ASYNC_WORKER="true" \\
                             -e PYTHONPATH="/app/backend:/app" \\
-                            --cpus="1.0" --memory="1g" \\
+                            --cpus="1.0" --memory="512m" \\
                             --restart unless-stopped plannerv2-solver-worker:latest python -m app.workers.solver_worker
-
-                            docker run -d --name plannerv2-analytics-worker --network plannerv2-network \\
-                            -v plannerv2_logs:/app/logs \\
-                            -e DATABASE_URL="postgresql://planner_user:planner_password@plannerv2-db:5432/planner_db" \\
-                            -e RABBITMQ_URL="amqp://planner:planner_secret@plannerv2-rabbitmq:5672/" \\
-                            -e USE_ASYNC_WORKER="true" \\
-                            -e JWT_SECRET_KEY="\${JWT_SECRET}" \\
-                            -e ENCRYPTION_KEY="\${ENCRYPTION_KEY}" \\
-                            -e PYTHONPATH="/app/backend:/app" \\
-                            --restart unless-stopped plannerv2-backend:latest python -m app.workers.wfm_analytics_worker
                         """
                     }
                     sh 'sleep 10'
@@ -631,14 +620,13 @@ pipeline {
                         docker exec plannerv2-nginx curl -sf http://localhost/health | grep -q '"status":"ok"'
                         docker exec plannerv2-nginx curl -sf http://localhost/firebase-messaging-sw.js | grep -q 'firebase'
                         [ "$(docker inspect -f '{{.State.Running}}' plannerv2-solver-worker 2>/dev/null)" = "true" ]
-                        [ "$(docker inspect -f '{{.State.Running}}' plannerv2-analytics-worker 2>/dev/null)" = "true" ]
                         docker exec plannerv2-solver-worker python -m app.workers.smoke_check --mode=worker
                         docker exec plannerv2-backend python -m app.workers.smoke_check --mode=backend-e2e
                         echo "✅ Smoke Tests PROD zakończone sukcesem!"
                     '''
 
                     echo "🧹 Czyszczenie nieużywanych obrazów Docker..."
-                    sh 'docker image prune -f || true'
+                    sh 'docker image prune -f || true; docker builder prune -f --filter "until=72h" || true'
                     
                     echo "✅ PRODUKCJA Wdrożona!"
                 }

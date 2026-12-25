@@ -12,7 +12,8 @@ class ApiService {
   final Dio _dio;
   String? _memoryAccessToken;
   String? _memoryRefreshToken;
-  bool _isRefreshing = false;
+  Future<String?>? _refreshFuture;
+  VoidCallback? onSessionExpired;
 
   ApiService(this.baseUrl)
       : _dio = Dio(
@@ -54,72 +55,101 @@ class ApiService {
 
           if (error.response?.statusCode == 401 &&
               !isAuthEndpoint &&
-              error.requestOptions.extra['_retried'] != true &&
-              !_isRefreshing) {
-            _isRefreshing = true;
-            try {
-              final prefs = await SharedPreferences.getInstance();
-              final refreshToken =
-                  prefs.getString('refresh_token') ?? _memoryRefreshToken;
-              final rememberMe = prefs.getBool('remember_me') ?? true;
-
-              if (refreshToken != null && refreshToken.isNotEmpty) {
-                final refreshDio = Dio(
-                  BaseOptions(
-                    baseUrl: baseUrl,
-                    connectTimeout: const Duration(seconds: 8),
-                    receiveTimeout: const Duration(seconds: 8),
-                  ),
-                );
-                final refreshRes = await refreshDio.post(
-                  '/auth/refresh',
-                  options: Options(
-                    headers: {'Authorization': 'Bearer $refreshToken'},
-                  ),
-                );
-                final newAccess = refreshRes.data['access_token'] as String?;
-                final newRefresh = refreshRes.data['refresh_token'] as String?;
-                if (newAccess != null && newAccess.isNotEmpty) {
-                  _memoryAccessToken = newAccess;
-                  if (newRefresh != null && newRefresh.isNotEmpty) {
-                    _memoryRefreshToken = newRefresh;
-                  }
-                  if (rememberMe) {
-                    await prefs.setString('access_token', newAccess);
-                    if (newRefresh != null && newRefresh.isNotEmpty) {
-                      await prefs.setString('refresh_token', newRefresh);
-                    }
-                  }
-                  _isRefreshing = false;
-                  final retryOpts = error.requestOptions;
-                  retryOpts.headers['Authorization'] = 'Bearer $newAccess';
-                  retryOpts.extra['_retried'] = true;
-                  final retryResponse = await _dio.fetch(retryOpts);
-                  return handler.resolve(retryResponse);
-                }
+              error.requestOptions.extra['_retried'] != true) {
+            final newAccess = await _refreshAccessToken();
+            if (newAccess != null && newAccess.isNotEmpty) {
+              final retryOpts = error.requestOptions;
+              retryOpts.headers['Authorization'] = 'Bearer $newAccess';
+              retryOpts.extra['_retried'] = true;
+              try {
+                final retryResponse = await _dio.fetch(retryOpts);
+                return handler.resolve(retryResponse);
+              } on DioException catch (retryErr) {
+                final friendlyRetry = FriendlyDioException.fromDioException(retryErr);
+                return handler.next(friendlyRetry);
               }
-            } catch (refreshErr) {
-              debugPrint('Token refresh failed: $refreshErr');
-            } finally {
-              _isRefreshing = false;
             }
 
-            try {
-              _memoryAccessToken = null;
-              _memoryRefreshToken = null;
-              final prefs = await SharedPreferences.getInstance();
-              await prefs.remove('access_token');
-              await prefs.remove('refresh_token');
-              await prefs.remove(cachedUserKey);
-            } catch (e) {
-              debugPrint('Error removing token: $e');
-            }
+            await _clearSessionAndNotify();
           }
           final friendly = FriendlyDioException.fromDioException(error);
           return handler.next(friendly);
         },
       ),
     );
+  }
+
+  Future<String?> _refreshAccessToken() async {
+    final existing = _refreshFuture;
+    if (existing != null) {
+      return existing;
+    }
+    final future = _performTokenRefresh();
+    _refreshFuture = future;
+    try {
+      return await future;
+    } finally {
+      _refreshFuture = null;
+    }
+  }
+
+  Future<String?> _performTokenRefresh() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final refreshToken =
+          prefs.getString('refresh_token') ?? _memoryRefreshToken;
+      final rememberMe = prefs.getBool('remember_me') ?? true;
+
+      if (refreshToken == null || refreshToken.isEmpty) {
+        return null;
+      }
+
+      final refreshDio = Dio(
+        BaseOptions(
+          baseUrl: baseUrl,
+          connectTimeout: const Duration(seconds: 8),
+          receiveTimeout: const Duration(seconds: 8),
+        ),
+      );
+      final refreshRes = await refreshDio.post(
+        '/auth/refresh',
+        options: Options(
+          headers: {'Authorization': 'Bearer $refreshToken'},
+        ),
+      );
+      final newAccess = refreshRes.data['access_token'] as String?;
+      final newRefresh = refreshRes.data['refresh_token'] as String?;
+      if (newAccess != null && newAccess.isNotEmpty) {
+        _memoryAccessToken = newAccess;
+        if (newRefresh != null && newRefresh.isNotEmpty) {
+          _memoryRefreshToken = newRefresh;
+        }
+        if (rememberMe) {
+          await prefs.setString('access_token', newAccess);
+          if (newRefresh != null && newRefresh.isNotEmpty) {
+            await prefs.setString('refresh_token', newRefresh);
+          }
+        }
+        return newAccess;
+      }
+    } catch (refreshErr) {
+      debugPrint('Token refresh failed: $refreshErr');
+    }
+    return null;
+  }
+
+  Future<void> _clearSessionAndNotify() async {
+    try {
+      _memoryAccessToken = null;
+      _memoryRefreshToken = null;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('access_token');
+      await prefs.remove('refresh_token');
+      await prefs.remove(cachedUserKey);
+    } catch (e) {
+      debugPrint('Error removing token: $e');
+    }
+    onSessionExpired?.call();
   }
 
   /// Authenticated HTTP client (token injection + 401 handling) shared with
@@ -721,9 +751,20 @@ class ApiService {
 
   Future<void> unregisterDeviceToken(String token) async {
     try {
-      await _dio.delete('/api/notifications/devices/$token');
+      String? accessToken = _memoryAccessToken;
+      if (accessToken == null || accessToken.isEmpty) {
+        final prefs = await SharedPreferences.getInstance();
+        accessToken = prefs.getString('access_token');
+      }
+      if (accessToken == null || accessToken.isEmpty) {
+        return;
+      }
+      await _dio.post(
+        '/api/notifications/devices/unregister',
+        data: {'token': token},
+      );
     } catch (e) {
-      print('Wystąpił błąd podczas usuwania tokena urządzenia: $e');
+      debugPrint('Wystąpił błąd podczas usuwania tokena urządzenia: $e');
       // Non-fatal
     }
   }
