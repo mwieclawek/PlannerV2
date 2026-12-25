@@ -33,7 +33,8 @@ backend/tests/
 ├── test_monthly_hours.py          # Zestawienie godzin przepracowanych i zaplanowanych w miesiącu
 ├── test_worker_reliability.py     # Cykl życia WorkerJob, recovery.py, graceful shutdown i telemetria CP-SAT
 ├── test_hardening_and_features.py # Hardening (token_version, export-ticket, rate limit, ENABLE_POS_MODULE, CSV), email-only login, PDF grafiku, deadline i przypomnienia
-└── test_alembic_migrations.py     # Walidacja spójności drzewa migracji Alembic (360 passed, 13 skipped POS przy ENABLE_POS_MODULE=false)
+├── test_production_hardening_fixes.py # Real IP/Nginx, maskowanie i czyszczenie FCM, deduplikacja OVER_TARGET_WARNING, cache WFM, leniwy import solvera, kontrakty requirements/Dockerfile/Jenkinsfile
+└── test_alembic_migrations.py     # Walidacja spójności drzewa migracji Alembic (373 passed, 13 skipped POS przy ENABLE_POS_MODULE=false)
 ```
 
 ## Uruchamianie

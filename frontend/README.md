@@ -21,7 +21,7 @@ flutter run -d web-server --web-hostname=127.0.0.1 --web-port=5000 --dart-define
 |---------|-------------|
 | State Management | Riverpod (`flutter_riverpod`) |
 | Routing | GoRouter z przekierowaniami na bazie ról i modułów |
-| HTTP Client | Dio z interceptorami autoryzacji JWT |
+| HTTP Client | Dio z interceptorami autoryzacji JWT, współdzielonym odświeżaniem 401 (`_refreshFuture`) i callbackiem `onSessionExpired` |
 | Error Handling | `ApiErrorHandler` + `FriendlyDioException` (polska lokalizacja błędów, walidacja haseł) + górne toasty `AppToast` |
 | Secure Storage | `flutter_secure_storage` (tokeny JWT) |
 | Config Storage | `shared_preferences` (adres backendu) |
@@ -68,14 +68,15 @@ flutter run -d web-server --web-hostname=127.0.0.1 --web-port=5000 --dart-define
 - **KDS (Kuchnia)**: Pacing engine (synchronizacja wydawania dań), kolejkowanie kaskadowe, pełna praca offline z bezpieczną synchronizacją batch.
 
 ### Komponenty Powiadomień i Web Push
-- **`NotificationBell`**: Dzwonek z licznikiem nieprzeczytanych wiadomości, okno dialogowe z historią oraz interaktywny panel sprawdzania uprawnień przeglądarki i ponownego wywoływania zgody (`requestPermission()`) po kliknięciu.
+- **`NotificationBell`**: Dzwonek z licznikiem nieprzeczytanych wiadomości, okno dialogowe z historią oraz interaktywny panel sprawdzania uprawnień przeglądarki i ponownego wywoływania zgody (`requestPermission()`) po kliknięciu. `NotificationsNotifier` natychmiast zatrzymuje 30s timer odpytywania po odpowiedzi `401`.
 - **Powiadomienia Pierwszoplanowe (Foreground)**: Równoczesne powiadomienie przeglądarki HTML5 oraz widoczny baner `MaterialBanner` u góry ekranu z poziomu `rootScaffoldMessengerKey`.
+- **Bezpieczne wyrejestrowanie FCM**: `ApiService.unregisterDeviceToken()` wysyła `POST /api/notifications/devices/unregister` z tokenem w body JSON (bez tokenu w URL i bez wysyłki żądania bez aktywnej sesji).
 - **Service Worker (`web/firebase-messaging-sw.js`)**: Odbiór powiadomień w tle z ikoną i przywracaniem aktywnej karty aplikacji.
 
 ## Testowanie i Weryfikacja Jakości
 
 ```bash
-# Uruchomienie wszystkich testów (52 passed)
+# Uruchomienie wszystkich testów (56 passed, w tym test/session_401_and_push_test.dart)
 flutter test
 
 # Analiza statyczna kodu

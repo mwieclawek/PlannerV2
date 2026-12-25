@@ -118,9 +118,10 @@ docker-compose up -d
 Aplikacja będzie dostępna pod: http://localhost (port 80)
 - Nginx serwuje frontend z regułami no-cache dla service workerów i proxy'uje `/api` do backendu
 - PostgreSQL używany jest jako baza danych
-- **RabbitMQ (`rabbitmq:3-management-alpine`)** obsługuje kolejki zadań AMQP (`wfm.solver.requests`, `wfm.solver.results`, `wfm.analytics.tasks`). Port `5672` nie jest publikowany na hoście, a panel Management UI jest dostępny wyłącznie lokalnie na `127.0.0.1:15672` (przez tunel SSH: `ssh -L 15672:localhost:15672 root@<host>`, poświadczenia z wymaganych zmiennych `RABBITMQ_DEFAULT_USER` / `RABBITMQ_DEFAULT_PASS` w `.env`)
-- **Bezstanowy `solver-worker` (`Dockerfile.solver`)** wykonuje obliczenia harmonogramu OR-Tools CP-SAT w izolowanym kontenerze (możliwość skalowania: `docker compose up -d --scale solver-worker=3`)
-- **Dedykowany `analytics-worker`** przelicza prognozy obłożenia i analitykę WFM w tle
+- **RabbitMQ (domyślnie `rabbitmq:3-alpine`, opcjonalnie `rabbitmq:3-management-alpine` przez `RABBITMQ_IMAGE`)** obsługuje kolejki zadań AMQP (`wfm.solver.requests`, `wfm.solver.results`, `wfm.analytics.tasks`). Port `5672` nie jest publikowany na hoście, a panel Management UI (gdy włączony) jest dostępny wyłącznie lokalnie na `127.0.0.1:15672` (przez tunel SSH: `ssh -L 15672:localhost:15672 root@<host>`, poświadczenia z wymaganych zmiennych `RABBITMQ_DEFAULT_USER` / `RABBITMQ_DEFAULT_PASS` w `.env`)
+- **PostgreSQL 15** z ograniczeniami pamięci dla mniejszych VPS-ów (`shared_buffers=64MB`, `work_mem=2MB`, `maintenance_work_mem=32MB`, `max_connections=50`, limit kontenera `256M`)
+- **Bezstanowy `solver-worker` (`Dockerfile.solver`)** wykonuje obliczenia harmonogramu OR-Tools CP-SAT w izolowanym kontenerze bez zależności bazy danych (możliwość skalowania: `docker compose up -d --scale solver-worker=3`)
+- **Opcjonalny `analytics-worker` (profil `scaled-workers`)** - domyślnie wyłączony dla oszczędności RAM; analityka WFM działa wtedy w backendzie z 30s cache TTL (`USE_ASYNC_ANALYTICS_WORKER=false`). Aby uruchomić go osobno: `docker compose --profile scaled-workers up -d`
 - Migracje Alembic uruchamiają się automatycznie przy starcie kontenerów
 
 ## Zmienne Środowiskowe
@@ -128,10 +129,14 @@ Aplikacja będzie dostępna pod: http://localhost (port 80)
 | Zmienna | Domyślna | Opis |
 |---------|----------|------|
 | `DATABASE_URL` | `sqlite:///./planner.db` | URL bazy danych |
+| `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | `3` / `4` | Rozmiar puli połączeń PostgreSQL w SQLAlchemy |
 | `GITHUB_TOKEN` | (brak) | Token GitHub do zgłaszania bugów |
 | `SECRET_KEY` | (wbudowany) | Klucz JWT (zmienić w produkcji!) |
 | `RABBITMQ_DEFAULT_USER` | (wymagana w Docker) | Użytkownik RabbitMQ (bez hardcoded fallbacku) |
 | `RABBITMQ_DEFAULT_PASS` | (wymagana w Docker) | Hasło RabbitMQ (bez hardcoded fallbacku) |
+| `RABBITMQ_IMAGE` | `rabbitmq:3-alpine` | Obraz brokera AMQP w Docker Compose |
+| `USE_ASYNC_ANALYTICS_WORKER` | `false` | Włącza dedykowany kontener `analytics-worker` zamiast cache'owanego fallbacku w backendzie |
+| `WFM_ANALYTICS_CACHE_TTL_SEC` | `30` (`0` w testach) | Czas życia cache'u predykcji WFM w sekundach |
 | `APP_ENV` | `production` (Compose) | Na `prod`/`production` wyłącza `/docs`, `/redoc`, `/openapi.json` |
 | `ALLOWED_ORIGINS` | (puste) | Lista dozwolonych originów CORS |
 | `ENABLE_POS_MODULE` | `false` | Włącza routery `pos` i `kitchen` |

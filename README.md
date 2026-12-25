@@ -86,20 +86,20 @@ System wspiera wiele restauracji na pojedynczej instancji (model Tenant):
 | Frontend | Flutter Web / Android / iOS, PWA (Progressive Web App) |
 | Android Compatibility | 16 KB page size support (CameraX 1.4.1 + unbundled Google Play Services ML Kit) |
 | Backend | FastAPI + SQLModel + Pydantic v2 |
-| Solver | Google OR-Tools (CP-SAT) — wyizolowany bezstanowy mikroserwis `solver-worker` (`Dockerfile.solver`) |
-| Message Broker | RabbitMQ 3 (`rabbitmq:3-management-alpine`) + `aio-pika` (AMQP RPC & Durable Queues) |
-| Analytics Worker | Dedykowany kontener `analytics-worker` (`WfmPredictionService`, prognozy obłożenia i kosztów) |
-| Database | SQLite (dev) / PostgreSQL (prod) |
+| Solver | Google OR-Tools (CP-SAT) - wyizolowany bezstanowy mikroserwis `solver-worker` (`Dockerfile.solver`, odchudzony `worker.txt` bez SQLModel/Alembic/sterowników DB; leniwy import w API) |
+| Message Broker | RabbitMQ 3 (`rabbitmq:3-alpine` domyślnie; opcjonalnie `rabbitmq:3-management-alpine` przez `ENABLE_RABBIT_MANAGEMENT`) + `aio-pika` (AMQP RPC & Durable Queues) + `20-memory.conf` watermark |
+| Analytics Worker | Synchronicznie w backendzie z 30s cache TTL (`USE_ASYNC_ANALYTICS_WORKER=false`); opcjonalny kontener `analytics-worker` w profilu `scaled-workers` |
+| Database | SQLite (dev) / PostgreSQL 15 (prod, tuning `shared_buffers=64MB`, `work_mem=2MB`, `maintenance_work_mem=32MB`, `max_connections=50`; pula SQLAlchemy `DB_POOL_SIZE`/`DB_MAX_OVERFLOW`) |
 | Migracje | Alembic (z testami integralności grafu rewizji) |
-| Auth | JWT (PyJWT) + `pbkdf2_sha256` + logowanie e-mailem + `token_version` + krótkotrwały bilet eksportu (`?ticket=`) |
+| Auth | JWT (PyJWT) + `pbkdf2_sha256` + logowanie e-mailem + `token_version` + współdzielone odświeżanie 401 + krótkotrwały bilet eksportu (`?ticket=`) |
 | Error Handling | `ApiErrorHandler` (ujednolicona obsługa Dio + reguły haseł) + górne powiadomienia `AppToast` |
-| Logging | RotatingFileHandler + TenantLogFilter (kontekst lokalu per zapytanie) |
+| Logging | RotatingFileHandler + TenantLogFilter (kontekst lokalu per zapytanie) + maskowanie tokenów FCM |
 | KDS Sync | Monotonic weight state machine (offline-first batch; moduł POS/KDS domyślnie wyłączony za `ENABLE_POS_MODULE=false`) |
-| Push Notifications | Firebase Cloud Messaging (Android/iOS) + Web Push (Service Worker + VAPID) |
-| Encryption | cryptography (Fernet) — tokeny Google Calendar |
+| Push Notifications | Firebase Cloud Messaging (Android/iOS) + Web Push (Service Worker + VAPID) + automatyczne czyszczenie martwych tokenów i `POST /api/notifications/devices/unregister` |
+| Encryption | cryptography (Fernet) - tokeny Google Calendar |
 | PDF | ReportLab + TrueType UTF-8 PL (`fonts-dejavu-core` + `pdf_fonts.py`) |
-| CI/CD | Jenkins + Docker (Blue-Green deployment + automated backups) |
-| Proxy | Nginx (reverse proxy + CSP/HSTS/X-Frame-Options/nosniff/Referrer-Policy + nagłówki cache PWA; brak publicznych `/docs`, `/openapi.json`, `/kitchen`) |
+| CI/CD | Jenkins + Docker (efemeryczny DEV z `KEEP_DEV_ALIVE`, sekwencyjne testy i build, skompresowane backupy `.sql.gz` 7 dni, multi-stage `Dockerfile`, Blue-Green PROD) |
+| Proxy | Nginx (`worker_processes 1`, `set_real_ip_from` / `real_ip_header X-Real-IP`, strefy `limit_req` `2m`, `/auth/me` poza limitem logowania, CSP/HSTS/X-Frame-Options/nosniff/Referrer-Policy; brak publicznych `/docs`, `/openapi.json`, `/kitchen`) |
 
 ---
 
@@ -339,7 +339,11 @@ PlannerV2/
 | `RABBITMQ_URL` | Adres brokera AMQP (wymaga ustawienia w `.env`) | Wymagana dla workerów |
 | `RABBITMQ_DEFAULT_USER` | Użytkownik RabbitMQ (brak domyślnego fallbacku w `docker-compose.yml`) | Wymagana w Docker Compose |
 | `RABBITMQ_DEFAULT_PASS` | Hasło RabbitMQ (brak domyślnego fallbacku w `docker-compose.yml`) | Wymagana w Docker Compose |
-| `USE_ASYNC_WORKER` | Aktywacja asynchronicznego zlecania zadań przez RabbitMQ (`true`/`false`) | Opcjonalna |
+| `USE_ASYNC_WORKER` | Aktywacja asynchronicznego zlecania solvera przez RabbitMQ (`true`/`false`) | Opcjonalna |
+| `USE_ASYNC_ANALYTICS_WORKER` | Osobny kontener `analytics-worker` (`false` domyślnie w Compose/Jenkins; fallback do backendu z cache TTL) | Opcjonalna |
+| `WFM_ANALYTICS_CACHE_TTL_SEC` | TTL cache'u predykcji WFM w sekundach (domyślnie `30`, `0` w testach) | Opcjonalna |
+| `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | Rozmiar puli połączeń PostgreSQL w SQLAlchemy (domyślnie `3` / `4`, DEV `2` / `2`) | Opcjonalna |
+| `RABBITMQ_IMAGE` | Obraz RabbitMQ w Compose (domyślnie `rabbitmq:3-alpine`) | Opcjonalna |
 | `APP_ENV` | Środowisko (`development` / `production`); na `prod`/`production` wyłącza `/docs`, `/redoc`, `/openapi.json` | Zalecana |
 | `ALLOWED_ORIGINS` | Dozwolone originy CORS (rozdzielone przecinkiem) | Zalecana |
 | `ENABLE_POS_MODULE` | Włącza routery `pos` i `kitchen` (domyślnie `false`) | Opcjonalna |
@@ -351,11 +355,12 @@ Dla frontendu Web dopuszczalna jest flaga kompilacji:
 
 ## CI/CD & Deployment
 
-Aplikacja wykorzystuje Jenkins do automatycznych wdrożeń:
+Aplikacja wykorzystuje Jenkins (`Jenkinsfile`) do automatycznych wdrożeń z kontrolą pików RAM i dysku (`buildDiscarder`, `disableConcurrentBuilds`):
 
-- **DEV**: Wdrażany automatycznie z gałęzi `main`.
-- **PROD**: Wdrażany automatycznie po utworzeniu taga wersji (np. `v2.2.7`).
-- **Monitoring Kolejek RabbitMQ**: Broker nie publikuje portu `5672` na hoście. Panel administracyjny RabbitMQ Management jest zbindowany wyłącznie lokalnie (`127.0.0.1:15672:15672` dla PROD oraz `127.0.0.1:15673:15672` dla DEV). Dostęp przez tunel SSH:
+- **Testy & build (sekwencyjne)**: `Backend Tests` -> `Frontend Analyze & Tests` -> `Frontend Build (Web)` (brak równoczesnego konkurowania `pytest` i Dart/Flutter VM o pamięć).
+- **DEV (efemeryczny, gałąź `main`)**: Połączona bramka `Prod Readiness` + deploy DEV z pojedynczym buildem obrazów `:dev` (`smoke_check --mode=worker`, `alembic heads == 1`, pełne testy E2E RabbitMQ -> CP-SAT). Parametr `KEEP_DEV_ALIVE` (domyślnie `false`) zatrzymuje kontenery `*-dev` po zakończeniu testów (wolumeny pozostają zachowane).
+- **PROD (tagi `v*`)**: Blue-Green deployment na `postgres:15`, skompresowane backupy `.sql.gz` z 7-dniową retencją oraz automatycznym `docker image prune` + `docker builder prune --filter "until=72h"`.
+- **Monitoring Kolejek RabbitMQ**: Domyślnie uruchamiany jest lekki obraz `rabbitmq:3-alpine` z limitem pamięci i watermarkiem w `/etc/rabbitmq/conf.d/20-memory.conf` (`160MiB` PROD, `128MiB` DEV). Panel Management UI uruchamia parametr `ENABLE_RABBIT_MANAGEMENT=true` (`rabbitmq:3-management-alpine`, port `127.0.0.1:15672` PROD / `15673` DEV przez tunel SSH):
   ```bash
   ssh -L 15672:localhost:15672 root@<adres-serwera>
   # Otwórz w przeglądarce: http://localhost:15672 (poświadczenia z RABBITMQ_DEFAULT_USER / RABBITMQ_DEFAULT_PASS)

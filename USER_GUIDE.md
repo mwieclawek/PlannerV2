@@ -140,7 +140,7 @@ Definiują liczbę pracowników na danej zmianie dla konkretnej roli.
    - Zgłoszone dyspozycje pracowników (dostępny / niedostępny)
    - Przypisane role i uprawnienia do zmian
    - Zdefiniowane zapotrzebowanie kadrowe
-   - Miękkie, progresywne limity godzinowe i zmianowe liczone osobno dla każdego miesiąca kalendarzowego (z ostrzeżeniami `Nadgodziny` przy przekroczeniu celu)
+   - Miękkie, progresywne limity godzinowe i zmianowe liczone osobno dla każdego miesiąca kalendarzowego (z jednym, czytelnym ostrzeżeniem o przekroczeniu celu miesięcznego na pracownika i miesiąc)
    - **Zbalansowaną rotację stanowisk (ról)** z pamięcią dotychczasowych zmian w miesiącu i unikaniem długich serii na tym samym stanowisku (również na granicy tygodni)
    - Indywidualne preferencje pracownika: zgodę na zmiany dłuższe niż najdłuższa pojedyncza zmiana lokalu (domyślnie twardy limit dzienny), opcjonalną kolejność preferowanych ról (zastępuje rotację 50/50 dla tej osoby) oraz spójny fallback stałego szablonu dyspozycyjności
    - Ochronę kodeksowego odpoczynku dobowego (minimum 11 godzin przerwy)
@@ -309,6 +309,8 @@ PlannerV2 dostarcza powiadomienia trzema uzupełniającymi się kanałami:
 ### 5.1 Powiadomienia w Aplikacji (In-App)
 - Ikona dzwonka w prawym górnym rogu z licznikiem nieprzeczytanych wiadomości.
 - Okno dialogowe z historią powiadomień i opcją oznaczenia jako przeczytane.
+- Po wygaśnięciu sesji (np. po resecie hasła) aplikacja automatycznie zatrzymuje odświeżanie powiadomień w tle i przenosi Cię na ekran logowania bez ponawiania błędnych zapytań.
+- Przy wylogowaniu token urządzenia jest bezpiecznie wyrejestrowywany, a wygasłe lub zablokowane subskrypcje Web Push są automatycznie usuwane po stronie serwera.
 
 ### 5.2 Powiadomienia Przeglądarkowe (Web Push)
 - Działają w przeglądarkach stacjonarnych i mobilnych (Chrome, Firefox, Edge, Safari).

@@ -49,14 +49,15 @@ backend/
 │       ├── recovery.py         # Automatyczne odzyskiwanie zawieszonych zadań (WorkerJob)
 │       └── smoke_check.py      # Diagnostyka kontenerowa i E2E RabbitMQ RPC
 ├── alembic/                    # Migracje bazy danych (m.in. 20261221_hardening_deadline, 20261223_employee_prefs)
-├── tests/                      # Zestaw testów automatycznych (360 passed, 13 skipped POS przy ENABLE_POS_MODULE=false)
+├── tests/                      # Zestaw testów automatycznych (373 passed, 13 skipped POS przy ENABLE_POS_MODULE=false)
 ├── seed_test_data.py           # Generator danych testowych
 ├── reset_db_alembic.py         # Reset bazy + migracje
-├── requirements/               # Modularne zależności (base.txt, api.txt, worker.txt)
+├── requirements/               # Modularne zależności (base.txt: psycopg2-binary, api.txt, odchudzony worker.txt bez stacku DB)
 ├── requirements.txt            # Agregator zależności dla środowiska dev/CI
 ├── alembic.ini
-├── Dockerfile                  # Obraz głównego API oraz analytics-worker
-└── Dockerfile.solver           # Lekki, bezstanowy obraz dla solver-worker
+├── .dockerignore               # Wyklucza tests/, logs/, *.db, __pycache__/, .pytest_cache/ z kontekstu builda
+├── Dockerfile                  # Multi-stage build głównego API (bez gcc w runtime, MALLOC_ARENA_MAX=2)
+└── Dockerfile.solver           # Lekki, bezstanowy obraz dla solver-worker (MALLOC_ARENA_MAX=2)
 ```
 
 ## Uruchamianie
@@ -171,11 +172,15 @@ OR-Tools CP-SAT solver z regułami:
 | `GET` | `/manager/availability/submission-status` | Status złożenia dyspozycyjności zespołu |
 | `POST` | `/manager/availability/remind` | Ręczna wysyłka przypomnień o dyspozycyjności |
 
-## Kluczowe Zmienne Środowiskowe Bezpieczeństwa
-- `APP_ENV` — ustawienie `prod`/`production` wyłącza `/docs`, `/redoc` i `/openapi.json`.
-- `ALLOWED_ORIGINS` — lista dozwolonych originów CORS.
-- `ENABLE_POS_MODULE` — domyślnie `false` (wyłącza montowanie routerów `pos` i `kitchen`).
-- `RABBITMQ_DEFAULT_USER`, `RABBITMQ_DEFAULT_PASS` — wymagane w `docker-compose.yml` (bez domyślnych haseł w repozytorium).
+## Kluczowe Zmienne Środowiskowe Bezpieczeństwa i Wydajności
+- `APP_ENV` - ustawienie `prod`/`production` wyłącza `/docs`, `/redoc` i `/openapi.json`.
+- `ALLOWED_ORIGINS` - lista dozwolonych originów CORS.
+- `ENABLE_POS_MODULE` - domyślnie `false` (wyłącza montowanie routerów `pos` i `kitchen`).
+- `RABBITMQ_DEFAULT_USER`, `RABBITMQ_DEFAULT_PASS` - wymagane w `docker-compose.yml` (bez domyślnych haseł w repozytorium).
+- `USE_ASYNC_ANALYTICS_WORKER` - domyślnie `false` w Compose/Jenkins (analityka WFM działa w backendzie z 30s cache TTL, co oszczędza RAM; unieważnianie w `scheduler.py`).
+- `WFM_ANALYTICS_CACHE_TTL_SEC` - TTL cache'u predykcji WFM w sekundach (domyślnie `30`, `0` w testach).
+- `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_RECYCLE` - limity puli połączeń PostgreSQL w `database.py` (domyślnie `3`, `4`, `300`).
+- Solver ładuje `ortools`/`pandas` leniwie w `solve_to_dto()` (nie zajmuje RAM w procesie API przy `USE_ASYNC_WORKER=true`), a `PushService` maskuje tokeny FCM w logach i usuwa martwe subskrypcje przy błędach permanentnych (`ThirdPartyAuthError`, `InvalidArgumentError`, `UnregisteredError`, `SenderIdMismatchError`).
 
 ### Employee (`/employee`)
 | Metoda | Endpoint | Opis |
@@ -198,7 +203,8 @@ OR-Tools CP-SAT solver z regułami:
 | `GET` | `/api/notifications` | Lista moich powiadomień |
 | `PATCH` | `/api/notifications/{id}/read` | Oznaczenie jako przeczytane |
 | `POST` | `/api/notifications/devices` | Rejestracja tokenu urządzenia (Android, iOS, Web FCM) |
-| `DELETE` | `/api/notifications/devices/{token}` | Wyrejestrowanie urządzenia przy wylogowaniu |
+| `POST` | `/api/notifications/devices/unregister` | Bezpieczne wyrejestrowanie urządzenia (token w body JSON, bez tokenu w URL) |
+| `DELETE` | `/api/notifications/devices/{token}` | Starszy wariant wyrejestrowania urządzenia (kompatybilność wsteczna) |
 
 ## Testowanie
 

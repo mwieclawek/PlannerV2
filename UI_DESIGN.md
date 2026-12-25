@@ -49,7 +49,8 @@
 - **`AppToast`** (`frontend/lib/utils/app_toast.dart`) — nakładkowe powiadomienia wyświetlane u góry ekranu (warianty `success`, `error`, `warning`, `info`), z automatycznym zastępowaniem poprzedniego toastu i gestem odrzucenia, dzięki czemu nie zasłaniają dolnego przycisku „Zapisz” ani nawigacji.
 - `MaterialBanner` (`ScaffoldMessenger`) — wyrazisty baner u góry ekranu dla powiadomień pierwszoplanowych (Foreground Push), z przyciskiem zamknięcia i automatycznym wygaszaniem po 6 sekundach.
 - `SnackBar` — komunikaty statusu, błędy sieciowe (floating, 4–5 sekund).
-- Baner uprawnień Web Push — wbudowany w okno dialogowe `NotificationBell`, prezentujący stan uprawnień (aktywne, oczekujące na akceptację, zablokowane) z przyciskiem aktywacji.
+- Baner uprawnień Web Push - wbudowany w okno dialogowe `NotificationBell`, prezentujący stan uprawnień (aktywne, oczekujące na akceptację, zablokowane) z przyciskiem aktywacji.
+- **Cykl życia sesji i powiadomień**: Równoległe błędy `401` współdzielą jedno odświeżanie tokenu (`_refreshFuture` w `ApiService`). Po nieudanym refreshu sesja jest czyszczona, `AuthNotifier` przekierowuje na `/login` (`onSessionExpired`), a `NotificationsNotifier` natychmiast zatrzymuje 30s timer odpytywania. Wyrejestrowanie urządzenia odbywa się bezpiecznym `POST /api/notifications/devices/unregister` (bez tokenu FCM w URL).
 
 ### Chipy / Badge
 - `Chip` z kolorem roli — identyfikacja pracowników na grafiku
