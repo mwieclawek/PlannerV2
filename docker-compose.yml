@@ -3,7 +3,7 @@ version: '3.8'
 services:
   db:
     image: postgres:15
-    command: postgres -c shared_buffers=64MB -c work_mem=4MB -c max_connections=50
+    command: postgres -c shared_buffers=64MB -c work_mem=2MB -c maintenance_work_mem=32MB -c max_connections=50
     restart: unless-stopped
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -19,7 +19,7 @@ services:
       - plannerv2-network
 
   rabbitmq:
-    image: rabbitmq:3-management-alpine
+    image: ${RABBITMQ_IMAGE:-rabbitmq:3-alpine}
     restart: unless-stopped
     ports:
       - "127.0.0.1:15672:15672"
@@ -31,7 +31,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 192M
+          memory: 256M
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s

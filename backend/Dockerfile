@@ -1,22 +1,33 @@
-# Use official Python runtime as base image
-FROM python:3.11-slim
+# Multi-stage build: compile wheels/extensions in builder so gcc stays out of runtime image
+FROM python:3.11-slim AS builder
 
-# Set working directory
-WORKDIR /app
+WORKDIR /build
 
-# Install system dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+COPY requirements/ requirements/
+COPY requirements.txt .
+
+RUN pip install --no-cache-dir -r requirements/api.txt
+
+
+# Slim runtime image without gcc
+FROM python:3.11-slim
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy requirements first (for Docker cache optimization)
-COPY requirements/ requirements/
-COPY requirements.txt .
-
-# Install Python dependencies
-RUN pip install --no-cache-dir -r requirements/api.txt
+COPY --from=builder /opt/venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
 
 # Create package structure for correct imports (backend.app...)
 RUN mkdir -p backend/app
@@ -48,4 +59,3 @@ exec uvicorn backend.app.main:app --host 0.0.0.0 --port 8000\n\
 
 # Run entrypoint script
 CMD ["/app/entrypoint.sh"]
-

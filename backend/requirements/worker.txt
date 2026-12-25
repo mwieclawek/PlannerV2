@@ -1,3 +1,7 @@
--r base.txt
-
+# Pure-compute solver-worker dependencies (no SQLModel, Alembic, or DB drivers)
+pydantic
+python-dotenv
+tzdata
+python-dateutil>=2.8.2,<3.0.0
+aio-pika
 ortools

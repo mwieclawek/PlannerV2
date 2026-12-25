@@ -52,10 +52,11 @@ def _load_cp_model() -> Any:
             return _import_cp_model_deps()
 
 
-try:
-    _load_cp_model()
-except Exception as _preload_exc:
-    logger.warning("[SOLVER] Pre-ładowanie cp_model/pandas przy starcie modułu pominięte: %s", _preload_exc)
+# Do NOT pre-load ortools/pandas at module import time:
+# the FastAPI API process (`USE_ASYNC_WORKER=true`) delegates solving to `solver-worker`
+# and must not keep ~100+ MiB of solver dependencies in RAM.
+# `_load_cp_model()` is called lazily inside `solve_to_dto()` and pre-initialized
+# on worker startup in `solver_worker.run_solver_worker_consumer()`.
 
 # Wagi odcinkowo-liniowej (piecewise-linear) funkcji kary za odchylenie od efektywnego celu tygodniowego (za każdą minutę)
 W_DEV_1 = 6                 # do 4h (0 - 240 min)

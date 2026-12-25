@@ -1,11 +1,18 @@
 pipeline {
-    agent none 
-    
+    agent none
+
     options {
         timeout(time: 30, unit: 'MINUTES')
         skipDefaultCheckout(true)
+        buildDiscarder(logRotator(numToKeepStr: '10', artifactNumToKeepStr: '5'))
+        disableConcurrentBuilds()
     }
-    
+
+    parameters {
+        booleanParam(name: 'KEEP_DEV_ALIVE', defaultValue: false, description: 'Zostaw środowisko DEV uruchomione po przejściu smoke testów (domyślnie zatrzymywane, aby oszczędzać RAM)')
+        booleanParam(name: 'ENABLE_RABBIT_MANAGEMENT', defaultValue: false, description: 'Uruchom RabbitMQ z panelem Management UI (domyślnie lekki obraz rabbitmq:3-alpine)')
+    }
+
     stages {
         // --- 1. POBRANIE KODU ---
         stage('Checkout') {
@@ -16,10 +23,10 @@ pipeline {
                 stash includes: '**/*', name: 'source'
             }
         }
-        
-        // --- 2. RÓWNOLEGŁE TESTY BACKENDU I FRONTENDU ---
+
+        // --- 2. SEKWENCYJNE TESTY BACKENDU I FRONTENDU (bez piku RAM na 3.7 GiB VPS) ---
         stage('Tests & Static Analysis') {
-            parallel {
+            stages {
                 stage('Backend Tests') {
                     agent {
                         docker {
@@ -72,7 +79,7 @@ pipeline {
                 }
             }
         }
-        
+
         // --- 3. BUDOWANIE FRONTENDU (WEB) ---
         stage('Frontend Build (Web)') {
             agent {
@@ -98,7 +105,7 @@ pipeline {
                             vapidKey = env.JENKINS_VAPID_KEY ?: vapidKey
                         }
                     } catch (Exception ignored) {
-                        echo "ℹ️ Brak poświadczenia 'fcm-vapid-key' w Jenkinsie – używam zmiennej środowiskowej lub domyślnej konfiguracji."
+                        echo "ℹ️ Brak poświadczenia 'fcm-vapid-key' w Jenkinsie - używam zmiennej środowiskowej lub domyślnej konfiguracji."
                     }
                     dir('frontend') {
                         sh 'flutter clean'
@@ -110,79 +117,30 @@ pipeline {
             }
         }
 
-        // --- 4. DEPLOY NA DEV ORAZ BRAMKA GOTOWOŚCI PROD (Branch main) ---
+        // --- 4. SEKWENCYJNA BRAMKA PROD + EFEMERYCZNY DEPLOY DEV (Branch main) ---
         stage('DEV Deploy & Prod Readiness (main)') {
             when {
                 branch 'main'
             }
-            parallel {
-                stage('Deploy to DEV') {
-                    agent {
-                        docker {
-                            image 'docker:cli'
-                            args '-v /var/run/docker.sock:/var/run/docker.sock -u 0:0'
-                        }
-                    }
-                    steps {
+            agent {
+                docker {
+                    image 'docker:cli'
+                    args '-v /var/run/docker.sock:/var/run/docker.sock -u 0:0'
+                }
+            }
+            steps {
                 deleteDir()
                 unstash 'source'
                 unstash 'flutter-web'
                 script {
-                    sh 'apk add --no-cache curl sed || true'
-                    
-                    echo "🧹 START BAZY DEV I RABBITMQ DEV (JEŚLI NIE DZIAŁAJĄ)..."
-                    sh 'docker network create plannerv2-network || true'
-                    
-                    sh '''
-                        if [ "$(docker inspect -f '{{.State.Running}}' plannerv2-db-dev 2>/dev/null)" != "true" ]; then
-                            echo "🗄️ Baza DEV nie działa. Uruchamiam..."
-                            docker rm -f plannerv2-db-dev || true
-                            docker run -d --name plannerv2-db-dev --network plannerv2-network \\
-                              -e POSTGRES_USER=planner_user -e POSTGRES_PASSWORD=planner_password -e POSTGRES_DB=planner_db \\
-                              -v plannerv2_postgres_data_dev:/var/lib/postgresql/data --restart unless-stopped postgres:15
-                            sleep 10
-                        else
-                            echo "✅ Baza DEV już działa. Pomijam uruchamianie."
-                        fi
+                    def enableRabbitMgmt = params.ENABLE_RABBIT_MANAGEMENT == true
+                    def rabbitImage = enableRabbitMgmt ? 'rabbitmq:3-management-alpine' : 'rabbitmq:3-alpine'
+                    def rabbitDevMem = enableRabbitMgmt ? '256m' : '192m'
+                    def rabbitDevPortArg = enableRabbitMgmt ? '-p 127.0.0.1:15673:15672' : ''
 
-                        if docker port plannerv2-rabbitmq-dev 2>/dev/null | grep -q ':15672$'; then
-                            echo "🔄 Przełączanie portu Management UI RabbitMQ DEV z 15672 na 15673 (15672 zarezerwowany dla PROD)..."
-                            docker rm -f plannerv2-rabbitmq-dev || true
-                        fi
-                        if [ "$(docker inspect -f '{{.State.Running}}' plannerv2-rabbitmq-dev 2>/dev/null)" != "true" ]; then
-                            echo "🐇 RabbitMQ DEV nie działa. Uruchamiam na porcie 127.0.0.1:15673..."
-                            docker rm -f plannerv2-rabbitmq-dev plannerv2-redis-dev || true
-                            docker run -d --name plannerv2-rabbitmq-dev --network plannerv2-network \
-                              -p 127.0.0.1:15673:15672 \
-                              -e RABBITMQ_DEFAULT_USER=planner -e RABBITMQ_DEFAULT_PASS=planner_secret \
-                              -v plannerv2_rabbitmq_data_dev:/var/lib/rabbitmq \
-                              --restart unless-stopped rabbitmq:3-management-alpine
-                            sleep 6
-                        else
-                            echo "✅ RabbitMQ DEV już działa. Pomijam uruchamianie."
-                        fi
-                    '''
-                    
-                    echo "💾 Wykonywanie kopii zapasowej bazy DEV..."
-                    sh '''
-                        mkdir -p db_backups_dev
-                        if [ "$(docker inspect -f '{{.State.Running}}' plannerv2-db-dev 2>/dev/null)" == "true" ]; then
-                            docker exec plannerv2-db-dev psql -U planner_user -d planner_db -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'planner_db' AND pid <> pg_backend_pid() AND state LIKE 'idle in transaction%';" >/dev/null 2>&1 || true
-                            BACKUP_FILE="db_backups_dev/backup_dev_$(date +%Y%m%d_%H%M%S).sql"
-                            timeout 60s docker exec plannerv2-db-dev pg_dump --lock-wait-timeout=15000 -U planner_user planner_db > "$BACKUP_FILE" || echo "⚠️ Błąd podczas zrzutu bazy DEV"
-                            echo "✅ Kopia zapisana: $BACKUP_FILE"
-                        else
-                            echo "⚠️ Kontener bazy DEV nie działa, pomijam zrzut."
-                        fi
-                    '''
-                    
-                    echo "🐍 Budowa i uruchamianie nowego Backend DEV oraz Workerów DEV (Blue-Green)..."
-                    sh 'docker build -t plannerv2-backend:dev ./backend'
-                    sh 'docker build -f ./backend/Dockerfile.solver -t plannerv2-solver-worker:dev ./backend'
-                    
-                    sh 'docker stop plannerv2-backend-dev-new || true'
-                    sh 'docker rm -f plannerv2-backend-dev-new || true'
-                    
+                    sh 'apk add --no-cache curl sed gzip || true'
+
+                    echo "🛡️ 1. PRE-FLIGHT: weryfikacja poświadczeń, sieci i portów produkcyjnych..."
                     withCredentials([
                         string(credentialsId: 'github-token', variable: 'GH_TOKEN'),
                         string(credentialsId: 'jwt-secret-key', variable: 'JWT_SECRET'),
@@ -192,8 +150,136 @@ pipeline {
                         string(credentialsId: 'db-encryption-key', variable: 'ENCRYPTION_KEY'),
                         file(credentialsId: 'firebase-admin-key', variable: 'FIREBASE_KEY')
                     ]) {
-                        // W Docker-out-of-Docker nie używamy -v z plikiem tymczasowym Jenkinsa,
-                        // lecz tworzymy kontener, kopiujemy plik klucza przez docker cp i uruchamiamy kontener.
+                        echo "✅ Wszystkie poświadczenia produkcyjne Jenkins są dostępne."
+
+                        sh '''
+                            docker network inspect plannerv2-network >/dev/null 2>&1 || docker network create plannerv2-network || true
+                            if docker port plannerv2-rabbitmq-dev 2>/dev/null | grep -q ':15672$'; then
+                                echo "❌ BŁĄD PRE-FLIGHT: Kontener DEV zajmuje port produkcyjny 15672!"
+                                exit 1
+                            fi
+                            if docker port plannerv2-nginx-dev 2>/dev/null | grep -q ':8090$'; then
+                                echo "❌ BŁĄD PRE-FLIGHT: Kontener DEV zajmuje port produkcyjny 8090!"
+                                exit 1
+                            fi
+                            if [ "$(docker inspect -f '{{.State.Running}}' plannerv2-db 2>/dev/null)" = "true" ]; then
+                                docker exec plannerv2-db pg_isready -U planner_user -d planner_db
+                            fi
+                        '''
+
+                        echo "🐍 2. Jednorazowa budowa obrazów DEV (API + Solver Worker) i walidacja pre-flight..."
+                        sh '''
+                            docker build -t plannerv2-backend:dev ./backend
+                            docker build -f ./backend/Dockerfile.solver -t plannerv2-solver-worker:dev ./backend
+
+                            docker run --rm plannerv2-solver-worker:dev python -m app.workers.smoke_check --mode=worker
+                            docker run --rm plannerv2-backend:dev python -m app.workers.smoke_check --mode=worker
+
+                            HEADS_COUNT=$(docker run --rm plannerv2-backend:dev sh -c "alembic heads | wc -l" | tr -d ' \\r\\n')
+                            if [ "$HEADS_COUNT" -ne 1 ]; then
+                                echo "❌ BŁĄD PRE-FLIGHT: Drzewo migracji Alembic ma nieprawidłową liczbę heads ($HEADS_COUNT)!"
+                                docker run --rm plannerv2-backend:dev alembic heads
+                                exit 1
+                            fi
+                        '''
+
+                        echo "🗄️ 3. Start/weryfikacja bazy DEV (postgres:15) oraz RabbitMQ DEV (${rabbitImage})..."
+                        sh """
+                            if docker inspect plannerv2-db-dev >/dev/null 2>&1; then
+                                if [ "\$(docker inspect -f '{{.State.Running}}' plannerv2-db-dev 2>/dev/null)" != "true" ]; then
+                                    echo "🗄️ Uruchamiam istniejącą bazę DEV..."
+                                    docker start plannerv2-db-dev
+                                else
+                                    echo "✅ Baza DEV już działa."
+                                fi
+                            else
+                                echo "🗄️ Tworzę bazę DEV (postgres:15, memory=256m)..."
+                                docker run -d --name plannerv2-db-dev --network plannerv2-network \\
+                                  --memory="256m" \\
+                                  -e POSTGRES_USER=planner_user -e POSTGRES_PASSWORD=planner_password -e POSTGRES_DB=planner_db \\
+                                  -v plannerv2_postgres_data_dev:/var/lib/postgresql/data \\
+                                  --restart unless-stopped postgres:15 \\
+                                  -c shared_buffers=64MB -c work_mem=2MB -c maintenance_work_mem=32MB -c max_connections=50
+                            fi
+
+                            DB_DEV_OK=false
+                            for i in \$(seq 1 15); do
+                                if docker exec plannerv2-db-dev pg_isready -U planner_user -d planner_db >/dev/null 2>&1; then
+                                    DB_DEV_OK=true
+                                    break
+                                fi
+                                sleep 2
+                            done
+                            if [ "\$DB_DEV_OK" != "true" ]; then
+                                echo "❌ BŁĄD: Baza DEV nie odpowiedziała na pg_isready!"
+                                exit 1
+                            fi
+
+                            echo "vm_memory_high_watermark.absolute = 128MiB" > /tmp/rmq-dev-memory.conf
+                            CURRENT_RMQ_DEV_IMG="\$(docker inspect -f '{{.Config.Image}}' plannerv2-rabbitmq-dev 2>/dev/null || echo '')"
+                            HAS_PROD_PORT=false
+                            if docker port plannerv2-rabbitmq-dev 2>/dev/null | grep -q ':15672\$'; then
+                                HAS_PROD_PORT=true
+                            fi
+
+                            if [ "\$CURRENT_RMQ_DEV_IMG" != "${rabbitImage}" ] || [ "\$HAS_PROD_PORT" = "true" ]; then
+                                echo "🐇 Tworzę kontener RabbitMQ DEV (${rabbitImage}, memory=${rabbitDevMem}, watermark=128MiB)..."
+                                docker rm -f plannerv2-rabbitmq-dev plannerv2-redis-dev || true
+                                docker create --name plannerv2-rabbitmq-dev --network plannerv2-network \\
+                                  --memory="${rabbitDevMem}" \\
+                                  ${rabbitDevPortArg} \\
+                                  -e RABBITMQ_DEFAULT_USER=planner -e RABBITMQ_DEFAULT_PASS=planner_secret \\
+                                  -v plannerv2_rabbitmq_data_dev:/var/lib/rabbitmq \\
+                                  --restart unless-stopped ${rabbitImage}
+                                docker cp /tmp/rmq-dev-memory.conf plannerv2-rabbitmq-dev:/etc/rabbitmq/conf.d/20-memory.conf
+                                docker start plannerv2-rabbitmq-dev
+                            elif [ "\$(docker inspect -f '{{.State.Running}}' plannerv2-rabbitmq-dev 2>/dev/null)" != "true" ]; then
+                                echo "🐇 Uruchamiam istniejący RabbitMQ DEV z konfiguracją 20-memory.conf..."
+                                docker cp /tmp/rmq-dev-memory.conf plannerv2-rabbitmq-dev:/etc/rabbitmq/conf.d/20-memory.conf
+                                docker start plannerv2-rabbitmq-dev
+                            else
+                                echo "✅ RabbitMQ DEV (${rabbitImage}) już działa."
+                            fi
+                            rm -f /tmp/rmq-dev-memory.conf
+
+                            RMQ_DEV_OK=false
+                            for i in \$(seq 1 15); do
+                                if docker exec plannerv2-rabbitmq-dev rabbitmq-diagnostics -q ping >/dev/null 2>&1; then
+                                    RMQ_DEV_OK=true
+                                    break
+                                fi
+                                sleep 2
+                            done
+                            if [ "\$RMQ_DEV_OK" != "true" ]; then
+                                echo "❌ BŁĄD: RabbitMQ DEV nie odpowiedział na ping!"
+                                docker logs plannerv2-rabbitmq-dev | tail -n 40 || true
+                                exit 1
+                            fi
+                        """
+
+                        echo "💾 4. Wykonywanie skompresowanej kopii zapasowej bazy DEV (retencja 7 dni)..."
+                        sh '''
+                            mkdir -p db_backups_dev
+                            if [ "$(docker inspect -f '{{.State.Running}}' plannerv2-db-dev 2>/dev/null)" = "true" ]; then
+                                docker exec plannerv2-db-dev psql -U planner_user -d planner_db -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'planner_db' AND pid <> pg_backend_pid() AND state LIKE 'idle in transaction%';" >/dev/null 2>&1 || true
+                                BACKUP_FILE="db_backups_dev/backup_dev_$(date +%Y%m%d_%H%M%S).sql"
+                                if timeout 60s docker exec plannerv2-db-dev pg_dump --lock-wait-timeout=15000 -U planner_user planner_db > "$BACKUP_FILE"; then
+                                    gzip -f "$BACKUP_FILE"
+                                    echo "✅ Kopia zapisana: ${BACKUP_FILE}.gz"
+                                else
+                                    rm -f "$BACKUP_FILE"
+                                    echo "⚠️ Błąd podczas zrzutu bazy DEV"
+                                fi
+                                find db_backups_dev -type f \\( -name "*.sql.gz" -o -name "*.sql" \\) -mtime +7 -delete || true
+                            else
+                                echo "⚠️ Kontener bazy DEV nie działa, pomijam zrzut."
+                            fi
+                        '''
+
+                        echo "🚀 5. Uruchamianie Backend DEV (Blue-Green) i Solver Worker DEV..."
+                        sh 'docker stop plannerv2-backend-dev-new || true'
+                        sh 'docker rm -f plannerv2-backend-dev-new || true'
+
                         sh """
                             docker create --name plannerv2-backend-dev-new --network plannerv2-network \\
                             -v plannerv2_logs_dev:/app/logs \\
@@ -230,8 +316,9 @@ pipeline {
                             --restart unless-stopped plannerv2-solver-worker:dev python -m app.workers.solver_worker
                         """
                     }
+
                     sh 'sleep 10'
-                    
+
                     echo "🔍 Weryfikacja nowego Backendu DEV i Migracji..."
                     sh '''
                         HEALTH_OK=false
@@ -265,7 +352,7 @@ pipeline {
                                 sleep 5
                             fi
                         done
-                        
+
                         if [ "$HEALTH_OK" = "false" ]; then
                             echo "❌ BŁĄD: Nowy kontener Backendu nie wstał poprawnie!"
                             echo "Zabijam i usuwam nowy kontener, zachowując stary system."
@@ -273,25 +360,29 @@ pipeline {
                             docker rm -f plannerv2-backend-dev-new
                             exit 1
                         fi
-                        
+
                         echo "✅ Nowy Backend DEV sprawdzony. Zastępowanie starego..."
                         docker stop plannerv2-backend-dev || true
                         docker rm -f plannerv2-backend-dev || true
                         docker rename plannerv2-backend-dev-new plannerv2-backend-dev
                     '''
-                    
+
                     echo "🔧 Nginx DEV Setup..."
-                    sh 'git checkout nginx/nginx.conf || true' 
+                    sh 'git checkout nginx/nginx.conf || true'
                     sh "sed -i 's/plannerv2-backend/plannerv2-backend-dev/g' nginx/nginx.conf"
-                    
+
                     sh '''
-                        if [ "$(docker inspect -f '{{.State.Running}}' plannerv2-nginx-dev 2>/dev/null)" != "true" ]; then
-                             docker rm -f plannerv2-nginx-dev || true
-                             docker run -d --name plannerv2-nginx-dev --network plannerv2-network -p 8091:80 --restart unless-stopped nginx:alpine
-                             sleep 5
+                        if docker inspect plannerv2-nginx-dev >/dev/null 2>&1; then
+                            if [ "$(docker inspect -f '{{.State.Running}}' plannerv2-nginx-dev 2>/dev/null)" != "true" ]; then
+                                docker start plannerv2-nginx-dev
+                                sleep 3
+                            fi
+                        else
+                            docker run -d --name plannerv2-nginx-dev --network plannerv2-network --memory="64m" -p 8091:80 --restart unless-stopped nginx:alpine
+                            sleep 5
                         fi
                     '''
-                    
+
                     sh '''
                         echo "⏳ Sprawdzam widoczność Backendu..."
                         DNS_OK=false
@@ -305,7 +396,7 @@ pipeline {
                                 sleep 5
                             fi
                         done
-                        
+
                         if [ "$DNS_OK" = "false" ]; then
                             echo "❌ BŁĄD SIECI: Nginx nie widzi Backendu."
                             echo "🔍 Logi Backendu:"
@@ -320,12 +411,12 @@ pipeline {
                         docker cp frontend/build/web/. plannerv2-nginx-dev:/var/www/plannerv2/web/
                         docker cp nginx/static/. plannerv2-nginx-dev:/var/www/plannerv2/static/
                         docker cp nginx/nginx.conf plannerv2-nginx-dev:/etc/nginx/nginx.conf
-                        
+
                         echo "🔄 Przeładowanie Nginxa..."
                         docker exec plannerv2-nginx-dev nginx -s reload
                     '''
 
-                    echo "🧪 Smoke Tests (DEV): Weryfikacja /health, /firebase-messaging-sw.js, workerów i E2E RabbitMQ -> CP-SAT..."
+                    echo "🧪 Smoke Tests (DEV): Weryfikacja /health, /firebase-messaging-sw.js, workera i E2E RabbitMQ -> CP-SAT..."
                     sh '''
                         docker exec plannerv2-nginx-dev apk add --no-cache curl >/dev/null 2>&1 || true
                         docker exec plannerv2-nginx-dev curl -sf http://localhost/health | grep -q '"status":"ok"'
@@ -336,76 +427,28 @@ pipeline {
                         echo "✅ Smoke Tests DEV zakończone sukcesem!"
                     '''
 
-                    echo "🧹 Czyszczenie nieużywanych obrazów Docker..."
+                    echo "🧹 Czyszczenie nieużywanych obrazów Docker i build cache..."
                     sh 'docker image prune -f || true; docker builder prune -f --filter "until=72h" || true'
-                    
-                    echo "✅ DEV gotowy na porcie 8091"
-                        }
-                    }
+
+                    echo "✅ Bramka Prod Readiness oraz smoke testy DEV zakończone sukcesem!"
                 }
-
-                stage('Prod Readiness Gate') {
-                    agent {
-                        docker {
-                            image 'docker:cli'
-                            args '-v /var/run/docker.sock:/var/run/docker.sock -u 0:0'
-                        }
-                    }
-                    steps {
-                        deleteDir()
-                        unstash 'source'
-                        script {
-                            echo "🛡️ WERYFIKACJA GOTOWOŚCI PRODUKCYJNEJ (PRE-FLIGHT GATE)..."
-                            withCredentials([
-                                string(credentialsId: 'github-token', variable: 'GH_TOKEN'),
-                                string(credentialsId: 'jwt-secret-key', variable: 'JWT_SECRET'),
-                                string(credentialsId: 'manager-pin', variable: 'MGR_PIN'),
-                                string(credentialsId: 'google-client-id', variable: 'GOOGLE_CLIENT_ID'),
-                                string(credentialsId: 'google-client-secret', variable: 'GOOGLE_CLIENT_SECRET'),
-                                string(credentialsId: 'db-encryption-key', variable: 'ENCRYPTION_KEY'),
-                                file(credentialsId: 'firebase-admin-key', variable: 'FIREBASE_KEY')
-                            ]) {
-                                echo "✅ Wszystkie poświadczenia produkcyjne Jenkins są dostępne."
-                            }
+            }
+            post {
+                always {
+                    script {
+                        if (params.KEEP_DEV_ALIVE != true) {
+                            echo "💤 KEEP_DEV_ALIVE=false - zatrzymuję efemeryczne kontenery DEV (wolumeny zachowane)..."
                             sh '''
-                                echo "🔍 Audyt portów produkcyjnych i sieci Docker..."
-                                docker network inspect plannerv2-network >/dev/null 2>&1 || docker network create plannerv2-network || true
-                                if docker port plannerv2-rabbitmq-dev 2>/dev/null | grep -q ':15672$'; then
-                                    echo "❌ BŁĄD PRE-FLIGHT: Kontener DEV zajmuje port produkcyjny 15672!"
-                                    exit 1
-                                fi
-                                if docker port plannerv2-nginx-dev 2>/dev/null | grep -q ':8090$'; then
-                                    echo "❌ BŁĄD PRE-FLIGHT: Kontener DEV zajmuje port produkcyjny 8090!"
-                                    exit 1
-                                fi
-
-                                echo "🧪 Budowanie i testowanie izolowanych obrazów Pre-Flight (API + Solver Worker)..."
-                                docker build -t plannerv2-backend:preflight ./backend
-                                docker build -f ./backend/Dockerfile.solver -t plannerv2-solver-worker:preflight ./backend
-
-                                docker run --rm plannerv2-solver-worker:preflight python -m app.workers.smoke_check --mode=worker
-                                docker run --rm plannerv2-backend:preflight python -m app.workers.smoke_check --mode=worker
-
-                                HEADS_COUNT=$(docker run --rm plannerv2-backend:preflight sh -c "alembic heads | wc -l" | tr -d ' \r\n')
-                                if [ "$HEADS_COUNT" -ne 1 ]; then
-                                    echo "❌ BŁĄD PRE-FLIGHT: Drzewo migracji Alembic ma nieprawidłową liczbę heads ($HEADS_COUNT)!"
-                                    docker run --rm plannerv2-backend:preflight alembic heads
-                                    exit 1
-                                fi
-
-                                if [ "$(docker inspect -f '{{.State.Running}}' plannerv2-db 2>/dev/null)" = "true" ]; then
-                                    docker exec plannerv2-db pg_isready -U planner_user -d planner_db
-                                fi
-
-                                docker rmi plannerv2-backend:preflight plannerv2-solver-worker:preflight >/dev/null 2>&1 || true
-                                echo "✅ Prod Readiness Gate zakończony sukcesem — środowisko gotowe do wdrożenia produkcyjnego!"
+                                docker stop plannerv2-nginx-dev plannerv2-backend-dev plannerv2-backend-dev-new plannerv2-solver-worker-dev plannerv2-analytics-worker-dev plannerv2-rabbitmq-dev plannerv2-db-dev >/dev/null 2>&1 || true
                             '''
+                        } else {
+                            echo "🔥 KEEP_DEV_ALIVE=true - środowisko DEV pozostaje uruchomione na porcie 8091."
                         }
                     }
                 }
             }
         }
-        
+
         // --- 5. DEPLOY NA PROD (Tylko Tagi v*) ---
         stage('Deploy to PRODUCTION') {
             when {
@@ -422,66 +465,106 @@ pipeline {
                 unstash 'source'
                 unstash 'flutter-web'
                 script {
+                    def enableRabbitMgmt = params.ENABLE_RABBIT_MANAGEMENT == true
+                    def rabbitImage = enableRabbitMgmt ? 'rabbitmq:3-management-alpine' : 'rabbitmq:3-alpine'
+                    def rabbitPortArg = enableRabbitMgmt ? '-p 127.0.0.1:15672:15672' : ''
+
                     echo "🚀 DEPLOY PRODUKCJI: ${env.TAG_NAME}"
-                    sh 'apk add --no-cache curl || true'
-                    
-                    echo "🧹 START BAZY PROD I RABBITMQ PROD (JEŚLI NIE DZIAŁAJĄ)..."
+                    sh 'apk add --no-cache curl gzip || true'
+
+                    echo "🧹 START BAZY PROD (postgres:15) I RABBITMQ PROD (${rabbitImage})..."
                     sh 'docker network create plannerv2-network || true'
-                    
-                    sh '''
-                        if [ "$(docker inspect -f '{{.State.Running}}' plannerv2-db 2>/dev/null)" != "true" ]; then
-                            docker rm -f plannerv2-db || true
-                            docker run -d --name plannerv2-db --network plannerv2-network \\
-                              -e POSTGRES_USER=planner_user -e POSTGRES_PASSWORD=planner_password -e POSTGRES_DB=planner_db \\
-                              -v plannerv2_postgres_data:/var/lib/postgresql/data --restart unless-stopped postgres:15
-                            sleep 10
+
+                    sh """
+                        if docker inspect plannerv2-db >/dev/null 2>&1; then
+                            if [ "\$(docker inspect -f '{{.State.Running}}' plannerv2-db 2>/dev/null)" != "true" ]; then
+                                echo "🗄️ Uruchamiam istniejącą bazę PROD..."
+                                docker start plannerv2-db
+                                sleep 5
+                            else
+                                echo "✅ Baza PROD już działa. Pomijam uruchamianie."
+                            fi
                         else
-                            echo "✅ Baza PROD już działa. Pomijam uruchamianie."
+                            docker run -d --name plannerv2-db --network plannerv2-network \\
+                              --memory="384m" \\
+                              -e POSTGRES_USER=planner_user -e POSTGRES_PASSWORD=planner_password -e POSTGRES_DB=planner_db \\
+                              -v plannerv2_postgres_data:/var/lib/postgresql/data \\
+                              --restart unless-stopped postgres:15 \\
+                              -c shared_buffers=64MB -c work_mem=2MB -c maintenance_work_mem=32MB -c max_connections=50
+                            sleep 10
                         fi
 
-                        if docker port plannerv2-rabbitmq-dev 2>/dev/null | grep -q ':15672$'; then
-                            echo "🔄 Zwalnianie portu 15672 przez RabbitMQ DEV (przełączenie DEV na 127.0.0.1:15673)..."
-                            docker rm -f plannerv2-rabbitmq-dev || true
-                            docker run -d --name plannerv2-rabbitmq-dev --network plannerv2-network \
-                              -p 127.0.0.1:15673:15672 \
-                              -e RABBITMQ_DEFAULT_USER=planner -e RABBITMQ_DEFAULT_PASS=planner_secret \
-                              -v plannerv2_rabbitmq_data_dev:/var/lib/rabbitmq \
-                              --restart unless-stopped rabbitmq:3-management-alpine
+                        if docker port plannerv2-rabbitmq-dev 2>/dev/null | grep -q ':15672\$'; then
+                            echo "🔄 Zwalnianie portu 15672 przez RabbitMQ DEV..."
+                            docker stop plannerv2-rabbitmq-dev || true
                         fi
-                        if [ "$(docker inspect -f '{{.State.Running}}' plannerv2-rabbitmq 2>/dev/null)" != "true" ]; then
-                            echo "🐇 RabbitMQ PROD nie działa. Uruchamiam na porcie 127.0.0.1:15672..."
+
+                        echo "vm_memory_high_watermark.absolute = 160MiB" > /tmp/rmq-prod-memory.conf
+                        CURRENT_RMQ_IMG="\$(docker inspect -f '{{.Config.Image}}' plannerv2-rabbitmq 2>/dev/null || echo '')"
+                        CURRENT_WM_OK=false
+                        if [ "\$(docker inspect -f '{{.State.Running}}' plannerv2-rabbitmq 2>/dev/null)" = "true" ]; then
+                            if docker exec plannerv2-rabbitmq grep -q '160MiB' /etc/rabbitmq/conf.d/20-memory.conf 2>/dev/null; then
+                                CURRENT_WM_OK=true
+                            fi
+                        fi
+
+                        if [ "\$CURRENT_RMQ_IMG" != "${rabbitImage}" ] || [ "\$CURRENT_WM_OK" != "true" ]; then
+                            echo "🐇 (Re)tworzę RabbitMQ PROD (${rabbitImage}, memory=256m, watermark=160MiB)..."
                             docker rm -f plannerv2-rabbitmq plannerv2-redis || true
-                            docker run -d --name plannerv2-rabbitmq --network plannerv2-network \
-                              -p 127.0.0.1:15672:15672 \
-                              -e RABBITMQ_DEFAULT_USER=planner -e RABBITMQ_DEFAULT_PASS=planner_secret \
-                              -v plannerv2_rabbitmq_data:/var/lib/rabbitmq \
-                              --restart unless-stopped rabbitmq:3-management-alpine
-                            sleep 6
+                            docker create --name plannerv2-rabbitmq --network plannerv2-network \\
+                              --memory="256m" \\
+                              ${rabbitPortArg} \\
+                              -e RABBITMQ_DEFAULT_USER=planner -e RABBITMQ_DEFAULT_PASS=planner_secret \\
+                              -v plannerv2_rabbitmq_data:/var/lib/rabbitmq \\
+                              --restart unless-stopped ${rabbitImage}
+                            docker cp /tmp/rmq-prod-memory.conf plannerv2-rabbitmq:/etc/rabbitmq/conf.d/20-memory.conf
+                            docker start plannerv2-rabbitmq
                         else
-                            echo "✅ RabbitMQ PROD już działa. Pomijam uruchamianie."
+                            echo "✅ RabbitMQ PROD (${rabbitImage}, watermark=160MiB) już działa."
                         fi
-                    '''
-                    
-                    echo "💾 Wykonywanie kopii zapasowej bazy PROD..."
+                        rm -f /tmp/rmq-prod-memory.conf
+
+                        RMQ_PROD_OK=false
+                        for i in \$(seq 1 15); do
+                            if docker exec plannerv2-rabbitmq rabbitmq-diagnostics -q ping >/dev/null 2>&1; then
+                                RMQ_PROD_OK=true
+                                break
+                            fi
+                            sleep 2
+                        done
+                        if [ "\$RMQ_PROD_OK" != "true" ]; then
+                            echo "❌ BŁĄD: RabbitMQ PROD nie odpowiedział na ping!"
+                            docker logs plannerv2-rabbitmq | tail -n 40 || true
+                            exit 1
+                        fi
+                    """
+
+                    echo "💾 Wykonywanie skompresowanej kopii zapasowej bazy PROD (retencja 7 dni)..."
                     sh '''
                         mkdir -p db_backups_prod
-                        if [ "$(docker inspect -f '{{.State.Running}}' plannerv2-db 2>/dev/null)" == "true" ]; then
+                        if [ "$(docker inspect -f '{{.State.Running}}' plannerv2-db 2>/dev/null)" = "true" ]; then
                             docker exec plannerv2-db psql -U planner_user -d planner_db -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'planner_db' AND pid <> pg_backend_pid() AND state LIKE 'idle in transaction%';" >/dev/null 2>&1 || true
                             BACKUP_FILE="db_backups_prod/backup_prod_$(date +%Y%m%d_%H%M%S).sql"
-                            timeout 60s docker exec plannerv2-db pg_dump --lock-wait-timeout=15000 -U planner_user planner_db > "$BACKUP_FILE" || echo "⚠️ Błąd podczas zrzutu bazy PROD"
-                            echo "✅ Kopia zapisana: $BACKUP_FILE"
+                            if timeout 60s docker exec plannerv2-db pg_dump --lock-wait-timeout=15000 -U planner_user planner_db > "$BACKUP_FILE"; then
+                                gzip -f "$BACKUP_FILE"
+                                echo "✅ Kopia zapisana: ${BACKUP_FILE}.gz"
+                            else
+                                rm -f "$BACKUP_FILE"
+                                echo "⚠️ Błąd podczas zrzutu bazy PROD"
+                            fi
+                            find db_backups_prod -type f \\( -name "*.sql.gz" -o -name "*.sql" \\) -mtime +7 -delete || true
                         else
                             echo "⚠️ Kontener bazy PROD nie działa, pomijam zrzut."
                         fi
                     '''
-                    
-                    echo "🐍 Budowa i uruchamianie nowego Backend PROD oraz Workerów PROD (Blue-Green)..."
+
+                    echo "🐍 Budowa i uruchamianie nowego Backend PROD oraz Solver Worker PROD (Blue-Green)..."
                     sh 'docker build -t plannerv2-backend:latest ./backend'
                     sh 'docker build -f ./backend/Dockerfile.solver -t plannerv2-solver-worker:latest ./backend'
-                    
+
                     sh 'docker stop plannerv2-backend-new || true'
                     sh 'docker rm -f plannerv2-backend-new || true'
-                    
+
                     withCredentials([
                         string(credentialsId: 'github-token', variable: 'GH_TOKEN'),
                         string(credentialsId: 'jwt-secret-key', variable: 'JWT_SECRET'),
@@ -528,7 +611,7 @@ pipeline {
                         """
                     }
                     sh 'sleep 10'
-                    
+
                     echo "🔍 Weryfikacja nowego Backendu PROD i Migracji..."
                     sh '''
                         HEALTH_OK=false
@@ -562,7 +645,7 @@ pipeline {
                                 sleep 5
                             fi
                         done
-                        
+
                         if [ "$HEALTH_OK" = "false" ]; then
                             echo "❌ BŁĄD: Nowy kontener Backendu nie wstał poprawnie!"
                             echo "Zabijam i usuwam nowy kontener, zachowując stary system."
@@ -570,23 +653,23 @@ pipeline {
                             docker rm -f plannerv2-backend-new
                             exit 1
                         fi
-                        
+
                         echo "✅ Nowy Backend PROD sprawdzony. Zastępowanie starego..."
                         docker stop plannerv2-backend || true
                         docker rm -f plannerv2-backend || true
                         docker rename plannerv2-backend-new plannerv2-backend
                     '''
-                    
+
                     sh 'git checkout nginx/nginx.conf || true'
-                    
+
                     sh '''
                         if [ "$(docker inspect -f '{{.State.Running}}' plannerv2-nginx 2>/dev/null)" != "true" ]; then
                              docker rm -f plannerv2-nginx || true
-                             docker run -d --name plannerv2-nginx --network plannerv2-network -p 8090:80 --restart unless-stopped nginx:alpine
+                             docker run -d --name plannerv2-nginx --network plannerv2-network --memory="64m" -p 8090:80 --restart unless-stopped nginx:alpine
                              sleep 5
                         fi
                     '''
-                    
+
                     sh '''
                         echo "⏳ Sprawdzam DNS dla Produkcji..."
                         DNS_OK=false
@@ -599,12 +682,12 @@ pipeline {
                                 sleep 5
                             fi
                         done
-                        
+
                         if [ "$DNS_OK" = "false" ]; then
                             exit 1
                         fi
                     '''
-                    
+
                     sh '''
                         docker exec plannerv2-nginx mkdir -p /var/www/plannerv2/web
                         docker exec plannerv2-nginx mkdir -p /var/www/plannerv2/static
@@ -614,7 +697,7 @@ pipeline {
                         docker exec plannerv2-nginx nginx -s reload
                     '''
 
-                    echo "🧪 Smoke Tests (PROD): Weryfikacja /health, /firebase-messaging-sw.js, workerów i E2E RabbitMQ -> CP-SAT..."
+                    echo "🧪 Smoke Tests (PROD): Weryfikacja /health, /firebase-messaging-sw.js, workera i E2E RabbitMQ -> CP-SAT..."
                     sh '''
                         docker exec plannerv2-nginx apk add --no-cache curl >/dev/null 2>&1 || true
                         docker exec plannerv2-nginx curl -sf http://localhost/health | grep -q '"status":"ok"'
@@ -625,15 +708,15 @@ pipeline {
                         echo "✅ Smoke Tests PROD zakończone sukcesem!"
                     '''
 
-                    echo "🧹 Czyszczenie nieużywanych obrazów Docker..."
+                    echo "🧹 Czyszczenie nieużywanych obrazów Docker i build cache..."
                     sh 'docker image prune -f || true; docker builder prune -f --filter "until=72h" || true'
-                    
+
                     echo "✅ PRODUKCJA Wdrożona!"
                 }
             }
         }
     }
-    
+
     post {
         success { echo '✅ Pipeline OK' }
         failure { echo '❌ Pipeline FAILED' }

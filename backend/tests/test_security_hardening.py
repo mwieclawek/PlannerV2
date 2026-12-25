@@ -395,12 +395,13 @@ async def test_bug_report_accepts_max_length_text(client: AsyncClient, two_tenan
 
 def test_nginx_hardening_directives():
     conf = open(os.path.join(REPO_ROOT, "nginx", "nginx.conf"), encoding="utf-8").read()
-    assert "limit_req_zone $binary_remote_addr zone=auth_limit:10m rate=10r/m;" in conf
+    assert "worker_processes 1;" in conf
+    assert "limit_req_zone $binary_remote_addr zone=auth_limit:2m rate=10r/m;" in conf
     assert "client_max_body_size 5M;" in conf
     assert 'add_header X-Content-Type-Options "nosniff" always;' in conf
     assert 'add_header X-Frame-Options "DENY" always;' in conf
     assert 'add_header Referrer-Policy "strict-origin-when-cross-origin" always;' in conf
-    assert "limit_req_zone $binary_remote_addr zone=auth_refresh_limit:10m rate=30r/m;" in conf
+    assert "limit_req_zone $binary_remote_addr zone=auth_refresh_limit:2m rate=30r/m;" in conf
     assert "set_real_ip_from 172.16.0.0/12;" in conf
     assert "real_ip_header X-Real-IP;" in conf
     for loc in ("location = /auth/token {", "location = /auth/register {",

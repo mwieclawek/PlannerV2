@@ -252,3 +252,99 @@ class TestWfmAnalyticsWorkerControls:
             assert calls["count"] == 2
 
         wfm_analytics_worker.invalidate_wfm_analytics_cache()
+
+
+class TestRamDiskAndPipelineContracts:
+    def test_importing_main_with_async_worker_does_not_load_ortools_or_pandas(self):
+        import os
+        import subprocess
+        import sys
+
+        repo_root = Path(__file__).resolve().parents[2]
+        env = os.environ.copy()
+        env["PYTHONPATH"] = f"{repo_root}{os.pathsep}{repo_root / 'backend'}"
+        env["USE_ASYNC_WORKER"] = "true"
+        env["APP_ENV"] = "development"
+        env["TESTING"] = "true"
+        env.setdefault("JWT_SECRET_KEY", "a" * 32)
+        env.setdefault("MANAGER_REGISTRATION_PIN", "12345678")
+
+        check_code = (
+            "import sys; "
+            "import backend.app.main; "
+            "loaded = [m for m in ('ortools', 'pandas') if m in sys.modules]; "
+            "assert not loaded, f'Unexpected heavy modules loaded: {loaded}'; "
+            "print('LAZY_IMPORT_OK')"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", check_code],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
+        assert "LAZY_IMPORT_OK" in proc.stdout
+
+    def test_requirements_slimmed_for_api_and_worker(self):
+        repo_root = Path(__file__).resolve().parents[2]
+        req_dir = repo_root / "backend" / "requirements"
+        base_lines = [
+            line.strip().lower()
+            for line in (req_dir / "base.txt").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        worker_lines = [
+            line.strip().lower()
+            for line in (req_dir / "worker.txt").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+
+        assert "psycopg2-binary" in base_lines
+        assert "psycopg[binary]" not in base_lines
+        assert "asyncpg" not in base_lines
+
+        assert "-r base.txt" not in worker_lines
+        for forbidden in ("sqlmodel", "alembic", "psycopg2-binary", "sqlalchemy"):
+            assert forbidden not in worker_lines
+        for required in ("pydantic", "aio-pika", "ortools", "python-dateutil>=2.8.2,<3.0.0"):
+            assert required in worker_lines
+
+    def test_dockerfile_multistage_and_dockerignore(self):
+        repo_root = Path(__file__).resolve().parents[2]
+        dockerfile = (repo_root / "backend" / "Dockerfile").read_text(encoding="utf-8")
+        stages = dockerfile.split("\nFROM ")
+        assert len(stages) >= 2, "Expected multi-stage backend/Dockerfile"
+        runtime_stage = stages[-1]
+        assert "gcc" not in runtime_stage
+        assert "COPY --from=builder /opt/venv /opt/venv" in runtime_stage
+
+        dockerignore = (repo_root / "backend" / ".dockerignore").read_text(encoding="utf-8")
+        for entry in ("tests/", "*.db", "logs/", "__pycache__/", ".pytest_cache/"):
+            assert entry in dockerignore
+
+    def test_jenkinsfile_nginx_and_compose_memory_optimizations(self):
+        repo_root = Path(__file__).resolve().parents[2]
+        jenkinsfile = (repo_root / "Jenkinsfile").read_text(encoding="utf-8")
+        assert "buildDiscarder(logRotator(numToKeepStr: '10', artifactNumToKeepStr: '5'))" in jenkinsfile
+        assert "disableConcurrentBuilds()" in jenkinsfile
+        assert "KEEP_DEV_ALIVE" in jenkinsfile
+        assert "ENABLE_RABBIT_MANAGEMENT" in jenkinsfile
+        assert "20-memory.conf" in jenkinsfile
+        assert "160MiB" in jenkinsfile
+        assert "128MiB" in jenkinsfile
+        assert "postgres:15" in jenkinsfile
+        assert "postgres:15-alpine" not in jenkinsfile
+        assert "RABBITMQ_VM_MEMORY_HIGH_WATERMARK" not in jenkinsfile
+        assert "parallel {" not in jenkinsfile
+
+        nginx_conf = (repo_root / "nginx" / "nginx.conf").read_text(encoding="utf-8")
+        assert "worker_processes 1;" in nginx_conf
+        assert "zone=auth_limit:2m" in nginx_conf
+        assert "zone=auth_refresh_limit:2m" in nginx_conf
+
+        compose = (repo_root / "docker-compose.yml").read_text(encoding="utf-8")
+        assert "image: postgres:15\n" in compose or "image: postgres:15\r\n" in compose
+        assert "postgres:15-alpine" not in compose
+        assert "work_mem=2MB" in compose
+        assert "maintenance_work_mem=32MB" in compose
