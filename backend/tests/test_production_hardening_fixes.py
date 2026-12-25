@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 import logging
 
+import pytest
 from starlette.requests import Request
 
 from app.contracts.wfm import (
@@ -353,8 +354,10 @@ class TestRamDiskAndPipelineContracts:
         assert "KEEP_DEV_ALIVE" in jenkinsfile
         assert "ENABLE_RABBIT_MANAGEMENT" in jenkinsfile
         assert "20-memory.conf" in jenkinsfile
-        assert "160MiB" in jenkinsfile
-        assert "128MiB" in jenkinsfile
+        assert "256MiB" in jenkinsfile
+        assert "224MiB" in jenkinsfile
+        assert "timeout 45s docker exec plannerv2-backend-dev python -m app.workers.smoke_check --mode=backend-e2e" in jenkinsfile
+        assert "timeout 45s docker exec plannerv2-backend python -m app.workers.smoke_check --mode=backend-e2e" in jenkinsfile
         assert "postgres:15" in jenkinsfile
         assert "postgres:15-alpine" not in jenkinsfile
         assert "RABBITMQ_VM_MEMORY_HIGH_WATERMARK" not in jenkinsfile
@@ -370,3 +373,51 @@ class TestRamDiskAndPipelineContracts:
         assert "postgres:15-alpine" not in compose
         assert "work_mem=2MB" in compose
         assert "maintenance_work_mem=32MB" in compose
+
+    @pytest.mark.asyncio
+    async def test_amqp_dispatch_times_out_when_publish_blocks(self, monkeypatch):
+        import asyncio
+        import sys
+        import types
+        from app.workers import solver_worker
+        from app.workers.smoke_check import build_smoke_solver_input
+
+        class _BlockedExchange:
+            async def publish(self, *_args, **_kwargs):
+                await asyncio.sleep(60)
+
+        class _FakeQueue:
+            name = "amq.gen-reply"
+
+        class _FakeChannel:
+            default_exchange = _BlockedExchange()
+
+            async def set_qos(self, prefetch_count=1):
+                pass
+
+            async def declare_queue(self, *args, **kwargs):
+                return _FakeQueue()
+
+        class _FakeConn:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def channel(self):
+                return _FakeChannel()
+
+        async def _fake_connect(_url):
+            return _FakeConn()
+
+        fake_aio_pika = types.SimpleNamespace(
+            connect_robust=_fake_connect,
+            DeliveryMode=types.SimpleNamespace(PERSISTENT=2),
+            Message=lambda **kwargs: kwargs,
+        )
+        monkeypatch.setitem(sys.modules, "aio_pika", fake_aio_pika)
+
+        payload = build_smoke_solver_input()
+        with pytest.raises(asyncio.TimeoutError):
+            await solver_worker._dispatch_solver_payload_amqp(payload, timeout_sec=0.1)

@@ -135,7 +135,9 @@ pipeline {
                 script {
                     def enableRabbitMgmt = params.ENABLE_RABBIT_MANAGEMENT == true
                     def rabbitImage = enableRabbitMgmt ? 'rabbitmq:3-management-alpine' : 'rabbitmq:3-alpine'
-                    def rabbitDevMem = enableRabbitMgmt ? '256m' : '192m'
+                    def rabbitDevMem = enableRabbitMgmt ? '384m' : '320m'
+                    def rabbitDevMemBytes = enableRabbitMgmt ? 402653184 : 335544320
+                    def rabbitDevWatermark = enableRabbitMgmt ? '256MiB' : '224MiB'
                     def rabbitDevPortArg = enableRabbitMgmt ? '-p 127.0.0.1:15673:15672' : ''
 
                     sh 'apk add --no-cache curl sed gzip || true'
@@ -215,15 +217,29 @@ pipeline {
                                 exit 1
                             fi
 
-                            echo "vm_memory_high_watermark.absolute = 128MiB" > /tmp/rmq-dev-memory.conf
+                            echo "vm_memory_high_watermark.absolute = ${rabbitDevWatermark}" > /tmp/rmq-dev-memory.conf
                             CURRENT_RMQ_DEV_IMG="\$(docker inspect -f '{{.Config.Image}}' plannerv2-rabbitmq-dev 2>/dev/null || echo '')"
+                            CURRENT_RMQ_DEV_MEM="\$(docker inspect -f '{{.HostConfig.Memory}}' plannerv2-rabbitmq-dev 2>/dev/null || echo '0')"
+                            RMQ_DEV_RUNNING="\$(docker inspect -f '{{.State.Running}}' plannerv2-rabbitmq-dev 2>/dev/null || echo 'false')"
+                            CURRENT_WM_OK=false
+                            if [ "\$RMQ_DEV_RUNNING" = "true" ]; then
+                                if docker exec plannerv2-rabbitmq-dev grep -q '${rabbitDevWatermark}' /etc/rabbitmq/conf.d/20-memory.conf 2>/dev/null; then
+                                    CURRENT_WM_OK=true
+                                fi
+                            fi
                             HAS_PROD_PORT=false
                             if docker port plannerv2-rabbitmq-dev 2>/dev/null | grep -q ':15672\$'; then
                                 HAS_PROD_PORT=true
                             fi
+                            RECREATE_RMQ_DEV=false
+                            if [ "\$CURRENT_RMQ_DEV_IMG" != "${rabbitImage}" ] || [ "\$HAS_PROD_PORT" = "true" ] || [ "\$CURRENT_RMQ_DEV_MEM" -lt ${rabbitDevMemBytes} ]; then
+                                RECREATE_RMQ_DEV=true
+                            elif [ "\$RMQ_DEV_RUNNING" = "true" ] && [ "\$CURRENT_WM_OK" != "true" ]; then
+                                RECREATE_RMQ_DEV=true
+                            fi
 
-                            if [ "\$CURRENT_RMQ_DEV_IMG" != "${rabbitImage}" ] || [ "\$HAS_PROD_PORT" = "true" ]; then
-                                echo "🐇 Tworzę kontener RabbitMQ DEV (${rabbitImage}, memory=${rabbitDevMem}, watermark=128MiB)..."
+                            if [ "\$RECREATE_RMQ_DEV" = "true" ]; then
+                                echo "🐇 Tworzę kontener RabbitMQ DEV (${rabbitImage}, memory=${rabbitDevMem}, watermark=${rabbitDevWatermark})..."
                                 docker rm -f plannerv2-rabbitmq-dev plannerv2-redis-dev || true
                                 docker create --name plannerv2-rabbitmq-dev --network plannerv2-network \\
                                   --memory="${rabbitDevMem}" \\
@@ -234,11 +250,11 @@ pipeline {
                                 docker cp /tmp/rmq-dev-memory.conf plannerv2-rabbitmq-dev:/etc/rabbitmq/conf.d/20-memory.conf
                                 docker start plannerv2-rabbitmq-dev
                             elif [ "\$(docker inspect -f '{{.State.Running}}' plannerv2-rabbitmq-dev 2>/dev/null)" != "true" ]; then
-                                echo "🐇 Uruchamiam istniejący RabbitMQ DEV z konfiguracją 20-memory.conf..."
+                                echo "🐇 Uruchamiam istniejący RabbitMQ DEV z konfiguracją 20-memory.conf (watermark=${rabbitDevWatermark})..."
                                 docker cp /tmp/rmq-dev-memory.conf plannerv2-rabbitmq-dev:/etc/rabbitmq/conf.d/20-memory.conf
                                 docker start plannerv2-rabbitmq-dev
                             else
-                                echo "✅ RabbitMQ DEV (${rabbitImage}) już działa."
+                                echo "✅ RabbitMQ DEV (${rabbitImage}, watermark=${rabbitDevWatermark}) już działa."
                             fi
                             rm -f /tmp/rmq-dev-memory.conf
 
@@ -423,7 +439,7 @@ pipeline {
                         docker exec plannerv2-nginx-dev curl -sf http://localhost/firebase-messaging-sw.js | grep -q 'firebase'
                         [ "$(docker inspect -f '{{.State.Running}}' plannerv2-solver-worker-dev 2>/dev/null)" = "true" ]
                         docker exec plannerv2-solver-worker-dev python -m app.workers.smoke_check --mode=worker
-                        docker exec plannerv2-backend-dev python -m app.workers.smoke_check --mode=backend-e2e
+                        timeout 45s docker exec plannerv2-backend-dev python -m app.workers.smoke_check --mode=backend-e2e
                         echo "✅ Smoke Tests DEV zakończone sukcesem!"
                     '''
 
@@ -467,6 +483,7 @@ pipeline {
                 script {
                     def enableRabbitMgmt = params.ENABLE_RABBIT_MANAGEMENT == true
                     def rabbitImage = enableRabbitMgmt ? 'rabbitmq:3-management-alpine' : 'rabbitmq:3-alpine'
+                    def rabbitProdMem = enableRabbitMgmt ? '448m' : '384m'
                     def rabbitPortArg = enableRabbitMgmt ? '-p 127.0.0.1:15672:15672' : ''
 
                     echo "🚀 DEPLOY PRODUKCJI: ${env.TAG_NAME}"
@@ -499,20 +516,20 @@ pipeline {
                             docker stop plannerv2-rabbitmq-dev || true
                         fi
 
-                        echo "vm_memory_high_watermark.absolute = 160MiB" > /tmp/rmq-prod-memory.conf
+                        echo "vm_memory_high_watermark.absolute = 256MiB" > /tmp/rmq-prod-memory.conf
                         CURRENT_RMQ_IMG="\$(docker inspect -f '{{.Config.Image}}' plannerv2-rabbitmq 2>/dev/null || echo '')"
                         CURRENT_WM_OK=false
                         if [ "\$(docker inspect -f '{{.State.Running}}' plannerv2-rabbitmq 2>/dev/null)" = "true" ]; then
-                            if docker exec plannerv2-rabbitmq grep -q '160MiB' /etc/rabbitmq/conf.d/20-memory.conf 2>/dev/null; then
+                            if docker exec plannerv2-rabbitmq grep -q '256MiB' /etc/rabbitmq/conf.d/20-memory.conf 2>/dev/null; then
                                 CURRENT_WM_OK=true
                             fi
                         fi
 
                         if [ "\$CURRENT_RMQ_IMG" != "${rabbitImage}" ] || [ "\$CURRENT_WM_OK" != "true" ]; then
-                            echo "🐇 (Re)tworzę RabbitMQ PROD (${rabbitImage}, memory=256m, watermark=160MiB)..."
+                            echo "🐇 (Re)tworzę RabbitMQ PROD (${rabbitImage}, memory=${rabbitProdMem}, watermark=256MiB)..."
                             docker rm -f plannerv2-rabbitmq plannerv2-redis || true
                             docker create --name plannerv2-rabbitmq --network plannerv2-network \\
-                              --memory="256m" \\
+                              --memory="${rabbitProdMem}" \\
                               ${rabbitPortArg} \\
                               -e RABBITMQ_DEFAULT_USER=planner -e RABBITMQ_DEFAULT_PASS=planner_secret \\
                               -v plannerv2_rabbitmq_data:/var/lib/rabbitmq \\
@@ -520,7 +537,7 @@ pipeline {
                             docker cp /tmp/rmq-prod-memory.conf plannerv2-rabbitmq:/etc/rabbitmq/conf.d/20-memory.conf
                             docker start plannerv2-rabbitmq
                         else
-                            echo "✅ RabbitMQ PROD (${rabbitImage}, watermark=160MiB) już działa."
+                            echo "✅ RabbitMQ PROD (${rabbitImage}, watermark=256MiB) już działa."
                         fi
                         rm -f /tmp/rmq-prod-memory.conf
 
@@ -704,7 +721,7 @@ pipeline {
                         docker exec plannerv2-nginx curl -sf http://localhost/firebase-messaging-sw.js | grep -q 'firebase'
                         [ "$(docker inspect -f '{{.State.Running}}' plannerv2-solver-worker 2>/dev/null)" = "true" ]
                         docker exec plannerv2-solver-worker python -m app.workers.smoke_check --mode=worker
-                        docker exec plannerv2-backend python -m app.workers.smoke_check --mode=backend-e2e
+                        timeout 45s docker exec plannerv2-backend python -m app.workers.smoke_check --mode=backend-e2e
                         echo "✅ Smoke Tests PROD zakończone sukcesem!"
                     '''
 

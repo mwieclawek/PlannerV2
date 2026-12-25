@@ -196,30 +196,35 @@ async def _dispatch_solver_payload_amqp(
     from aio_pika import DeliveryMode, Message
 
     rabbitmq_url = get_rabbitmq_url()
-    connection = await asyncio.wait_for(aio_pika.connect_robust(rabbitmq_url), timeout=3.0)
-    async with connection:
-        channel = await connection.channel()
-        await channel.set_qos(prefetch_count=1)
-        await channel.declare_queue(SOLVER_REQUESTS_QUEUE, durable=True)
-        reply_queue = await channel.declare_queue(exclusive=True, auto_delete=True)
+    connect_timeout = min(3.0, float(timeout_sec))
 
-        body_bytes = payload.model_dump_json().encode("utf-8")
-        await channel.default_exchange.publish(
-            Message(
-                body=body_bytes,
-                correlation_id=payload.job_id,
-                reply_to=reply_queue.name,
-                content_type="application/json",
-                delivery_mode=DeliveryMode.PERSISTENT,
-            ),
-            routing_key=SOLVER_REQUESTS_QUEUE,
+    async def _run_rpc() -> Dict[str, Any]:
+        connection = await asyncio.wait_for(
+            aio_pika.connect_robust(rabbitmq_url),
+            timeout=connect_timeout,
         )
-        logger.info(
-            f"[SOLVER WORKER] Wysłano SolverJobPayload do RabbitMQ '{SOLVER_REQUESTS_QUEUE}' "
-            f"(job_id={payload.job_id}, reply_to={reply_queue.name}) [tenant:{payload.tenant_id}]."
-        )
+        async with connection:
+            channel = await connection.channel()
+            await channel.set_qos(prefetch_count=1)
+            await channel.declare_queue(SOLVER_REQUESTS_QUEUE, durable=True)
+            reply_queue = await channel.declare_queue(exclusive=True, auto_delete=True)
 
-        async def _read_reply() -> Dict[str, Any]:
+            body_bytes = payload.model_dump_json().encode("utf-8")
+            await channel.default_exchange.publish(
+                Message(
+                    body=body_bytes,
+                    correlation_id=payload.job_id,
+                    reply_to=reply_queue.name,
+                    content_type="application/json",
+                    delivery_mode=DeliveryMode.PERSISTENT,
+                ),
+                routing_key=SOLVER_REQUESTS_QUEUE,
+            )
+            logger.info(
+                f"[SOLVER WORKER] Wysłano SolverJobPayload do RabbitMQ '{SOLVER_REQUESTS_QUEUE}' "
+                f"(job_id={payload.job_id}, reply_to={reply_queue.name}) [tenant:{payload.tenant_id}]."
+            )
+
             async with reply_queue.iterator() as q_iter:
                 async for msg in q_iter:
                     async with msg.process(requeue=False):
@@ -227,7 +232,7 @@ async def _dispatch_solver_payload_amqp(
                             return json.loads(msg.body.decode("utf-8"))
             raise TimeoutError(f"Brak odpowiedzi z {SOLVER_REQUESTS_QUEUE} dla job_id={payload.job_id}")
 
-        return await asyncio.wait_for(_read_reply(), timeout=float(timeout_sec))
+    return await asyncio.wait_for(_run_rpc(), timeout=float(timeout_sec))
 
 
 def _run_coro_sync(coro: Any) -> Any:
